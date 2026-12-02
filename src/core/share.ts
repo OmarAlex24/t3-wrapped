@@ -14,6 +14,7 @@ const MAX_DECOMPRESSED_BYTES = 256 * 1024;
 const STATE_DB_CODES = ["v2", "legacy", "none"] as const;
 const TOKEN_SOURCE_CODES = ["usage-cache", "provider-turns", "none", "transcripts"] as const;
 const RHYTHM_UNIT_CODES = ["agent", "commits"] as const;
+const INTENSITY_PEAK_UNIT_CODES = ["runs", "commits", "days"] as const;
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 function fail(message: string): never {
@@ -216,6 +217,15 @@ export function validateWrappedData(value: unknown): WrappedData {
   }
   nonNegativeNumber(field(rhythm, "currentStreak", "rhythm"), "rhythm.currentStreak");
   numberArray(field(rhythm, "months", "rhythm"), "rhythm.months", 12);
+  if (rhythm.monthlyIntensity !== undefined) numberArray(rhythm.monthlyIntensity, "rhythm.monthlyIntensity", 12);
+  if (rhythm.intensityPeak !== undefined) {
+    if (rhythm.monthlyIntensity === undefined) fail("rhythm.intensityPeak requires rhythm.monthlyIntensity");
+    const peak = record(rhythm.intensityPeak, "rhythm.intensityPeak");
+    nonNegativeNumber(field(peak, "count", "rhythm.intensityPeak"), "rhythm.intensityPeak.count");
+    if (!INTENSITY_PEAK_UNIT_CODES.includes(field(peak, "unit", "rhythm.intensityPeak") as never)) {
+      fail("rhythm.intensityPeak.unit is invalid");
+    }
+  }
   numberArray(field(rhythm, "weekdays", "rhythm"), "rhythm.weekdays", 7);
   numberArray(field(rhythm, "hours", "rhythm"), "rhythm.hours", 24);
 
@@ -519,6 +529,10 @@ function compactWrappedData(data: WrappedData): unknown {
     pw: [data.power.tier, data.power.badge, data.power.score, data.power.tagline],
   };
   if (data.rhythm.unit !== undefined) compact.ru = RHYTHM_UNIT_CODES.indexOf(data.rhythm.unit);
+  if (data.rhythm.monthlyIntensity !== undefined) {
+    const peak = data.rhythm.intensityPeak;
+    compact.mi = [data.rhythm.monthlyIntensity, peak === undefined ? null : [peak.count, INTENSITY_PEAK_UNIT_CODES.indexOf(peak.unit)]];
+  }
   if (data.git !== undefined) {
     compact.gi =
       data.git === null
@@ -678,6 +692,15 @@ function expandWrappedData(value: unknown): unknown {
     const unit = RHYTHM_UNIT_CODES[nonNegativeNumber(compact.ru, "ru")];
     if (unit === undefined) fail("ru is invalid");
     (expanded.rhythm as Record<string, unknown>).unit = unit;
+  }
+  if (Object.hasOwn(compact, "mi")) {
+    const mi = tuple(compact.mi, "mi", 2);
+    const rhythm = expanded.rhythm as Record<string, unknown>;
+    rhythm.monthlyIntensity = mi[0];
+    const peak = nullableTuple(mi[1], "mi[1]", 2);
+    if (peak !== null) {
+      rhythm.intensityPeak = { count: peak[0], unit: INTENSITY_PEAK_UNIT_CODES[nonNegativeNumber(peak[1], "mi[1][1]")] ?? "invalid" };
+    }
   }
   if (Object.hasOwn(compact, "gi")) {
     if (compact.gi === null) {

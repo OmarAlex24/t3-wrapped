@@ -70,6 +70,8 @@ export interface CardModel {
   tier: string;
   runs: StatTile;
   months: number[];
+  /** True when `months` are the report's relative heights across every source rather than counts. */
+  monthsRelative: boolean;
   peakMonth: number;
   streak: StatTile;
   weekdays: number[];
@@ -82,7 +84,7 @@ export interface CardModel {
   models: ModelSlice[];
   stack: StackBar;
   git: GitSummary | null;
-  /** What `rhythm` counts, for copy. Null when it is agent activity but there were no runs to name. */
+  /** What `rhythm` counts, for copy. Null when there were no runs to name, or its days mix sources. */
   rhythmUnit: UnitWords | null;
   /** Bottom strip segments, highest priority first. The card drops from the end until they fit. */
   metricsSegments: string[];
@@ -165,6 +167,7 @@ export function cardMode(data: WrappedData): CardMode {
 const RUNS: UnitWords = { one: "run", many: "runs" };
 const TURNS: UnitWords = { one: "turn", many: "turns" };
 const COMMITS: UnitWords = { one: "commit", many: "commits" };
+const INTENSITY_PEAK_UNITS: Record<string, UnitWords> = { runs: RUNS, commits: COMMITS, days: { one: "active day", many: "active days" } };
 
 function count(value: number, unit: UnitWords): string {
   return plural(value, unit.one, unit.many);
@@ -195,21 +198,35 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
 
   // Git mode charts commits; otherwise the rhythm fields, whose unit the report declares. Agent
   // activity is exactly runs unless days without runs were filled in from pre-v2 turns or provider
-  // usage, and then calling the monthly totals "runs" would overstate them.
-  const months = gitMode ? numbers(data.git?.months, 12) : numbers(rhythm.months, 12);
+  // usage: then the totals are not runs, and when the report says they mix sources they have no
+  // unit at all, so nothing is printed next to them.
+  const intensity = gitMode ? [] : numbers(rhythm.monthlyIntensity, 12);
+  const charted = intensity.some((value) => value > 0);
+  const months = gitMode ? numbers(data.git?.months, 12) : charted ? intensity : numbers(rhythm.months, 12);
   const agentTotal = numbers(rhythm.months, 12).reduce((sum, count) => sum + count, 0);
-  const agentUnit = agentTotal === runs ? RUNS : TURNS;
+  const mixed = charted && agentTotal !== runs;
+  const agentUnit = agentTotal === runs ? RUNS : mixed ? null : TURNS;
   const rhythmUnit: UnitWords | null = rhythm.unit === "commits" ? COMMITS : runs > 0 || !gitMode ? agentUnit : null;
   const weekdays = numbers(rhythm.weekdays, 7);
-  const unit = gitMode ? COMMITS : (rhythmUnit ?? RUNS);
+  const unit = gitMode ? COMMITS : rhythmUnit;
 
+  // The best month is always the tallest bar drawn. Intensity heights are not counts, so that
+  // month is labelled with the exact count the report carries for it.
   const bestMonthIndex = argmax(months);
-  const bestMonthName = gitMode
-    ? (MONTH_NAMES[bestMonthIndex] ?? null)
-    : rhythm.bestMonth?.name || MONTH_NAMES[bestMonthIndex] || null;
-  const bestMonthCount = gitMode
-    ? (months[bestMonthIndex] ?? 0)
-    : num(rhythm.bestMonth?.count) || (bestMonthIndex >= 0 ? (months[bestMonthIndex] ?? 0) : 0);
+  let bestMonthName: string | null;
+  let bestMonthSub: string;
+  if (charted) {
+    const peak = rhythm.intensityPeak;
+    const words = INTENSITY_PEAK_UNITS[String(peak?.unit)];
+    bestMonthName = MONTH_NAMES[bestMonthIndex] ?? null;
+    bestMonthSub = words && num(peak?.count) > 0 ? count(num(peak?.count), words) : "most active";
+  } else {
+    bestMonthName = gitMode ? (MONTH_NAMES[bestMonthIndex] ?? null) : rhythm.bestMonth?.name || MONTH_NAMES[bestMonthIndex] || null;
+    const bestMonthCount = gitMode
+      ? (months[bestMonthIndex] ?? 0)
+      : num(rhythm.bestMonth?.count) || (bestMonthIndex >= 0 ? (months[bestMonthIndex] ?? 0) : 0);
+    bestMonthSub = bestMonthName ? count(bestMonthCount, unit ?? RUNS) : gitMode ? "no monthly data" : "no runs yet";
+  }
   const peakWeekday = argmax(weekdays);
   const bestWeekdayName = rhythm.bestWeekday?.name || WEEKDAY_SHORT[peakWeekday] || null;
   const activeDaysTile: StatTile = {
@@ -242,7 +259,7 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
     orange = {
       label: "BEST DAY",
       value: bestWeekdayName ?? DASH,
-      sub: bestWeekdayName ? count(num(rhythm.bestWeekday?.count) || (weekdays[peakWeekday] ?? 0), unit) : "no runs yet",
+      sub: !bestWeekdayName ? "no runs yet" : unit ? count(num(rhythm.bestWeekday?.count) || (weekdays[peakWeekday] ?? 0), unit) : "most active",
     };
   }
 
@@ -343,6 +360,7 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
     tier: String(data.power?.tier ?? ""),
     runs: runsTile,
     months,
+    monthsRelative: charted,
     peakMonth: argmax(months),
     streak: {
       label: "STREAK",
@@ -355,7 +373,7 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
     bestMonth: {
       label: "BEST MONTH",
       value: bestMonthName ?? DASH,
-      sub: bestMonthName ? count(bestMonthCount, unit) : gitMode ? "no monthly data" : "no runs yet",
+      sub: bestMonthSub,
     },
     orange,
     cobalt,

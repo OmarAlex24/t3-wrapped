@@ -111,6 +111,22 @@ export interface WrappedRhythm {
   currentStreak: number;
   /** Activity per calendar month, January first. Always 12 entries. */
   months: number[];
+  /**
+   * Relative month heights, January first, 12 entries, the tallest being 1000. Present only when
+   * `months` is not one unit for the whole period: its days come from more than one source (runs,
+   * pre-v2 turns, usage), or months that were active in Git have no agent activity, as in the year
+   * an install moved to the v2 database. Every source ranks its own days, as the heatmap does, so
+   * the heights compare months without adding runs to turns to commits. When present this is what
+   * the monthly chart draws, and its tallest month is the best month shown.
+   */
+  monthlyIntensity?: number[];
+  /**
+   * Present with `monthlyIntensity`: an exact count for its tallest month, to print next to it.
+   * `"runs"` when that month's agent days were all runs and cover at least half of its active days,
+   * else `"commits"`, else `"days"` (active days).
+   */
+  intensityPeak?: { count: number; unit: "runs" | "commits" | "days" };
+  /** The largest entry of `months`, in its unit. Not necessarily the tallest `monthlyIntensity` month. */
   bestMonth: { index: number; name: string; count: number } | null;
   /** Activity per weekday, Monday first. Always 7 entries. */
   weekdays: number[];

@@ -418,6 +418,107 @@ function buildGit(
   };
 }
 
+const INTENSITY_PEAK = 1000;
+/** Share of active days that must sit in months without agent activity before those months count as uncovered. */
+const UNCOVERED_DAY_SHARE = 0.05;
+
+function monthIndex(date: LocalDate): number {
+  return Number(date.slice(5, 7)) - 1;
+}
+
+function monthTotals(days: ReadonlyMap<LocalDate, number>): number[] {
+  const months = Array.from({ length: 12 }, () => 0);
+  for (const [date, count] of days) months[monthIndex(date)]! += count;
+  return months;
+}
+
+/** Each active day's mid-rank among its source's active days: (days below + half of the ties) / active days. */
+function dayRanks(days: ReadonlyMap<LocalDate, number>): Map<LocalDate, number> {
+  const sorted = [...days.values()].filter((count) => count > 0).toSorted((a, b) => a - b);
+  /** How many sorted counts are below `value`, or at most `value` when `inclusive`. */
+  const countUpTo = (value: number, inclusive: boolean): number => {
+    let low = 0;
+    let high = sorted.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const entry = sorted[middle]!;
+      if (entry < value || (inclusive && entry === value)) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  const ranks = new Map<LocalDate, number>();
+  for (const [date, count] of days) {
+    if (count <= 0) continue;
+    const below = countUpTo(count, false);
+    const ties = countUpTo(count, true) - below;
+    ranks.set(date, (below + ties / 2) / sorted.length);
+  }
+  return ranks;
+}
+
+/**
+ * Month heights for sources that cannot share an axis. Every source ranks its own active days, a
+ * day takes its strongest rank and a month is the sum of its days, so counts from different
+ * sources are never added together. Callers pass the three series the heatmap ranks (agent
+ * activity, usage records, commits), which makes this the heatmap's ranking at full resolution.
+ * The tallest month is `INTENSITY_PEAK` and an active month never rounds down to zero.
+ */
+export function computeMonthlyIntensity(sources: readonly ReadonlyMap<LocalDate, number>[]): number[] {
+  const days = new Map<LocalDate, number>();
+  for (const source of sources) {
+    for (const [date, rank] of dayRanks(source)) days.set(date, Math.max(days.get(date) ?? 0, rank));
+  }
+  const months = monthTotals(days);
+  const peak = Math.max(...months);
+  return months.map((value) => (value <= 0 ? 0 : Math.max(1, Math.round((value / peak) * INTENSITY_PEAK))));
+}
+
+interface MonthSources {
+  agentDays: ReadonlyMap<LocalDate, number>;
+  runDays: ReadonlyMap<LocalDate, number>;
+  usageDays: ReadonlyMap<LocalDate, number>;
+  commitDays: ReadonlyMap<LocalDate, number>;
+  daySources: ReadonlyMap<LocalDate, "runs" | "turns" | "usage">;
+  activeDates: readonly LocalDate[];
+}
+
+/**
+ * `rhythm.months` is one unit only when every agent day came from the same source and it covers
+ * the months that were active. Otherwise the chart needs `monthlyIntensity`. Its tallest month is
+ * labelled with a count that is real for that month: its runs when all of its agent days were
+ * runs and they span at least half of its active days, else its commits, else its active days.
+ * `months` and `bestMonth` stay as they were.
+ */
+function withMonthlyIntensity(rhythm: WrappedRhythm, sources: MonthSources): WrappedRhythm {
+  if (rhythm.unit !== "agent" || sources.activeDates.length === 0) return rhythm;
+  const mixedUnits = new Set(sources.daySources.values()).size > 1;
+  // Usage always lands in the agent series, so a month without agent activity can only hold commits.
+  const uncoveredDays = sources.activeDates.filter((date) => rhythm.months[monthIndex(date)] === 0).length;
+  if (!mixedUnits && uncoveredDays < sources.activeDates.length * UNCOVERED_DAY_SHARE) return rhythm;
+
+  const monthlyIntensity = computeMonthlyIntensity([sources.agentDays, sources.usageDays, sources.commitDays]);
+  // Picked from the rounded heights, first month first, exactly as the card picks its tallest bar.
+  const index = monthlyIntensity.indexOf(Math.max(...monthlyIntensity));
+
+  let onlyRuns = true;
+  let runDayCount = 0;
+  for (const [date, source] of sources.daySources) {
+    if (monthIndex(date) !== index) continue;
+    if (source === "runs") runDayCount += 1;
+    else onlyRuns = false;
+  }
+  const activeDayCount = sources.activeDates.filter((date) => monthIndex(date) === index).length;
+  const runs = monthTotals(sources.runDays)[index]!;
+  const commits = monthTotals(sources.commitDays)[index]!;
+  let intensityPeak: NonNullable<WrappedRhythm["intensityPeak"]>;
+  // A month of commits with one day of runs is not summed up by those few runs.
+  if (onlyRuns && runDayCount * 2 >= activeDayCount && runs > 0) intensityPeak = { count: runs, unit: "runs" };
+  else if (commits > 0) intensityPeak = { count: commits, unit: "commits" };
+  else intensityPeak = { count: activeDayCount, unit: "days" };
+  return { ...rhythm, monthlyIntensity, intensityPeak };
+}
+
 function minDate(a: LocalDate, b: LocalDate): LocalDate {
   return a < b ? a : b;
 }
@@ -442,6 +543,7 @@ function selectAgentActivity(source: SourceSlots): {
   agentDays: Map<LocalDate, number>;
   agentSeriesSlots: ZonedSlotActivity[];
   daySources: Map<LocalDate, "runs" | "turns" | "usage">;
+  runDays: Map<LocalDate, number>;
 } {
   const runDays = dayCounts(source.activity);
   const turnDays = dayCounts(source.preV2);
@@ -476,7 +578,7 @@ function selectAgentActivity(source: SourceSlots): {
     if (daySources.get(entry.date) === "usage") agentSeriesSlots.push({ ...entry, count: 1 });
   }
   agentSeriesSlots.sort((a, b) => a.slot - b.slot);
-  return { agentDays, agentSeriesSlots, daySources };
+  return { agentDays, agentSeriesSlots, daySources, runDays };
 }
 
 /** Pure report construction from merged raw aggregates. */
@@ -523,7 +625,7 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
     heatmapLength = daysInYear(options.year);
   }
 
-  const { agentDays, agentSeriesSlots } = selectAgentActivity(sourceSlots);
+  const { agentDays, agentSeriesSlots, daySources, runDays } = selectAgentActivity(sourceSlots);
   const usageRecordDays = dayCounts(sourceSlots.usage);
   const commitDays = dayCounts(sourceSlots.commits);
   const activeDates = unionDayKeys(agentDays, usageRecordDays, commitDays);
@@ -532,7 +634,14 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
   const rhythmUnit: "agent" | "commits" = hasAgentActivity || !hasCommits ? "agent" : "commits";
   const rhythmSlots = rhythmUnit === "agent" ? agentSeriesSlots : sourceSlots.commits;
   const rhythmSeriesDays = rhythmUnit === "agent" ? agentDays : commitDays;
-  const rhythm = buildRhythm(rhythmSlots, rhythmSeriesDays, activeDates, period.end, rhythmUnit);
+  const rhythm = withMonthlyIntensity(buildRhythm(rhythmSlots, rhythmSeriesDays, activeDates, period.end, rhythmUnit), {
+    agentDays,
+    runDays,
+    usageDays: usageRecordDays,
+    commitDays,
+    daySources,
+    activeDates,
+  });
   const heatmap = buildHeatmap(agentDays, usageRecordDays, commitDays, heatmapStart, heatmapLength);
   const projectResult = buildProjects(raw, options.projectsRedacted === true);
   const git = buildGit(raw.git, sourceSlots.commits, commitDays, options.projectsRedacted === true);

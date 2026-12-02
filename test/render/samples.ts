@@ -1,5 +1,7 @@
 import type { WrappedData, WrappedGit } from "../../src/contract";
 import demoJson from "../../fixtures/demo-2026.json" with { type: "json" };
+import { buildWrapped } from "../../src/metrics/build";
+import { PARTIAL_V2_YEAR, partialV2YearRaw } from "../fixtures/partial-v2-year";
 
 export const demo = demoJson as unknown as WrappedData;
 
@@ -281,8 +283,14 @@ export function gitHostileData(): WrappedData {
   return data;
 }
 
+/** A year whose agent series mixes sources, so the card charts `rhythm.monthlyIntensity`. */
+export function partialV2Data(): WrappedData {
+  return buildWrapped(partialV2YearRaw(), { year: 2026, allTime: false, timezone: "UTC", nowMs: PARTIAL_V2_YEAR.nowMs, handle: "omaralex24" });
+}
+
 export const SAMPLES: Record<string, WrappedData> = {
   demo,
+  "partial-v2": partialV2Data(),
   v1: v1Data(),
   empty: emptyData(),
   sparse: sparseData(),

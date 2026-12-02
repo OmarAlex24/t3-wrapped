@@ -81,10 +81,12 @@ function Bars({ values, highlight, labels }: { values: number[]; highlight: numb
     <div className="bars" aria-hidden="true">
       {values.map((value, i) => (
         <div className="bars__col" key={i}>
-          <div
-            className={`bars__bar${i === highlight && peak > 0 ? " is-peak" : ""}`}
-            style={{ height: `${peak > 0 ? Math.max(4, (value / peak) * 100) : 4}%`, animationDelay: `${300 + i * 40}ms` }}
-          />
+          <div className="bars__track">
+            <div
+              className={`bars__bar${i === highlight && peak > 0 ? " is-peak" : ""}`}
+              style={{ height: `${peak > 0 ? Math.max(4, (value / peak) * 100) : 4}%`, animationDelay: `${300 + i * 40}ms` }}
+            />
+          </div>
           <span className="bars__label">{labels[i] ?? ""}</span>
         </div>
       ))}
@@ -160,6 +162,11 @@ function Runs({ data, model, font }: SlideProps) {
       <div className="chart rise" style={d(5)}>
         <Bars values={model.months} highlight={model.peakMonth} labels={MONTH_INITIALS} />
       </div>
+      {model.monthsRelative ? (
+        <p className="small rise" style={d(6)}>
+          Relative activity across all sources.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -174,7 +181,7 @@ function Rhythm({ data, model, font }: SlideProps) {
     facts.push({ label: "Peak hour", value: peakHour.label || formatHour(peakHour.hour), note: peakHour.persona });
   }
   if (rhythm?.bestWeekday?.name) facts.push({ label: "Best day", value: rhythm.bestWeekday.name });
-  if (rhythm?.bestMonth?.name) facts.push({ label: "Best month", value: rhythm.bestMonth.name });
+  if (model.peakMonth >= 0) facts.push({ label: "Best month", value: model.bestMonth.value });
   const busiest = rhythm?.busiestDay;
   return (
     <div className="slide__body">
