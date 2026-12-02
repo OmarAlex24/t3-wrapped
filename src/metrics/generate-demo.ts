@@ -2,9 +2,13 @@ import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { validateWrappedData } from "../core/share";
-import { buildDemoWrapped } from "./demo-report";
+import { buildDemoGitWrapped, buildDemoWrapped } from "./demo-report";
 
-const data = validateWrappedData(buildDemoWrapped(2026));
-const fixturePath = fileURLToPath(new URL("../../fixtures/demo-2026.json", import.meta.url));
-writeFileSync(fixturePath, `${JSON.stringify(data, null, 2)}\n`);
-console.log(`wrote ${fixturePath}`);
+for (const [name, build] of [
+  ["demo-2026.json", buildDemoWrapped],
+  ["demo-git-2026.json", buildDemoGitWrapped],
+] as const) {
+  const fixturePath = fileURLToPath(new URL(`../../fixtures/${name}`, import.meta.url));
+  writeFileSync(fixturePath, `${JSON.stringify(validateWrappedData(build(2026)), null, 2)}\n`);
+  console.log(`wrote ${fixturePath}`);
+}

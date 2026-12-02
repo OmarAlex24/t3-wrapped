@@ -42,17 +42,21 @@ export function themeVars(theme: Theme): CSSProperties {
 interface StoryProps {
   data: WrappedData;
   initialTheme?: ThemeId;
+  /** Start with dollar figures hidden. They can only show when the report has cost data. */
+  initialShowCost?: boolean;
+  /** Text for a back button that replaces the brand, for hosts that have a page to go back to. */
+  closeLabel?: string;
   onClose?: () => void;
 }
 
-export function Story({ data, initialTheme = "neon", onClose }: StoryProps) {
+export function Story({ data, initialTheme = "neon", initialShowCost = true, closeLabel, onClose }: StoryProps) {
   const slides = useMemo(() => buildSlides(data), [data]);
   const total = slides.length + 1;
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [themeId, setThemeId] = useState<ThemeId>(initialTheme);
   const hasCost = Boolean(data.cost) && !data.privacy?.costHidden;
-  const [showCost, setShowCost] = useState(hasCost);
+  const [showCost, setShowCost] = useState(hasCost && initialShowCost);
   const [userPaused, setUserPaused] = useState(false);
   const [holding, setHolding] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -167,10 +171,16 @@ export function Story({ data, initialTheme = "neon", onClose }: StoryProps) {
           ))}
         </div>
         <div className="story__chrome" data-no-nav>
-          <span className="story__brand">
-            <Mark size={22} />
-            t3-wrapped
-          </span>
+          {onClose && closeLabel ? (
+            <button type="button" className="story__back" onClick={onClose}>
+              <span aria-hidden="true">←</span> {closeLabel}
+            </button>
+          ) : (
+            <span className="story__brand">
+              <Mark size={22} />
+              t3-wrapped
+            </span>
+          )}
           <span className="story__buttons">
             {autoAdvance ? (
               <button type="button" className="icon-btn" onClick={() => setUserPaused((p) => !p)} aria-label={userPaused ? "Play" : "Pause"}>

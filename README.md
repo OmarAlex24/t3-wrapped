@@ -202,6 +202,6 @@ Build the story template (`npm run build:story`, part of `npm run build`) before
 
 MIT licensed; see [LICENSE](LICENSE).
 
-Fonts: [Unbounded](https://github.com/w3f/unbounded) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), both under the SIL Open Font License 1.1 (license texts are in `assets/fonts/`).
+Fonts: [Unbounded](https://github.com/w3f/unbounded) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), both under the SIL Open Font License 1.1 (license texts are in `assets/fonts/`). The website also bundles [Inter](https://github.com/rsms/inter) from `@fontsource-variable/inter`, under the same license.
 
 The table definitions in `test/fixtures/statev2-schema.sql` are derived from the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) source and are used only to build test databases. The card's layout rhythm is inspired by [git-wrapped.com](https://git-wrapped.com). "T3 Code" is a trademark of its owner; this project uses the name only to describe what the tool summarizes.

@@ -21,39 +21,24 @@ const nested = card.replace(
   `<svg x="0" y="0" width="${cardW}" height="${cardH}"`,
 );
 
-const SIZE = 66;
-const TRACK = -2.3;
-const width = (text: string) => measureText(text, "display900", SIZE, TRACK);
+const COMMAND = "npx github:OmarAlex24/t3-wrapped --open";
+const mono = (x: number, y: number, size: number, fill: string, text: string, weight = 500, spacing = 0) =>
+  `<text x="${x}" y="${y}" font-family="JetBrains Mono" font-weight="${weight}" font-size="${size}" letter-spacing="${spacing}" fill="${fill}">${text}</text>`;
+const display = (y: number, text: string) =>
+  `<text x="64" y="${y}" font-family="Unbounded" font-weight="700" font-size="58" letter-spacing="-2.2" fill="#F5F5F5">${text}</text>`;
+const commandWidth = measureText(COMMAND, "mono500", 21) + 92;
 
-/** One headline line of plain words and highlighted blocks, laid out by measured width. */
-function line(y: number, parts: (string | { text: string; fill: string; ink: string })[]): string {
-  let x = 64;
-  let out = "";
-  for (const part of parts) {
-    if (typeof part === "string") {
-      out += `<text x="${x}" y="${y}" font-family="Unbounded" font-weight="900" font-size="${SIZE}" letter-spacing="${TRACK}" fill="#FAFAFA">${part}</text>`;
-      x += width(part) + 18;
-    } else {
-      const w = width(part.text) + 30;
-      out += `<rect x="${x}" y="${y - 62}" width="${w}" height="80" rx="14" fill="${part.fill}"/><text x="${x + 15}" y="${y}" font-family="Unbounded" font-weight="900" font-size="${SIZE}" letter-spacing="${TRACK}" fill="${part.ink}">${part.text}</text>`;
-      x += w + 18;
-    }
-  }
-  return out;
-}
-
+// The site's own look: black, a faint grid, one cobalt accent. The card is the only colour.
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-<defs><radialGradient id="glow" cx="0.05" cy="0" r="0.8"><stop offset="0" stop-color="#22D353" stop-opacity="0.18"/><stop offset="1" stop-color="#22D353" stop-opacity="0"/></radialGradient>
-<pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="12" cy="12" r="1.1" fill="#fff" fill-opacity="0.07"/></pattern></defs>
-<rect width="${W}" height="${H}" fill="#09090B"/><rect width="${W}" height="${H}" fill="url(#dots)"/><rect width="${W}" height="${H}" fill="url(#glow)"/>
-${markSvg(64, 60, 44)}<text x="122" y="91" font-family="JetBrains Mono" font-weight="800" font-size="24" fill="#FAFAFA">t3-wrapped</text>
-${line(208, ["Your", { text: "Year", fill: "#D4FF33", ink: "#09090B" }, "in"])}
-${line(302, [{ text: "T3 Code", fill: "#FF3DA5", ink: "#09090B" }])}<text x="${64 + width("T3 Code") + 36}" y="302" font-family="Unbounded" font-weight="900" font-size="${SIZE}" fill="#FAFAFA">,</text>
-${line(396, [{ text: "Wrapped.", fill: "#1F3BFF", ink: "#FFFFFF" }])}
-<rect x="64" y="460" width="380" height="70" rx="20" fill="#0E0E11" stroke="#26262C" stroke-width="1.5"/>
-<text x="90" y="505" font-family="JetBrains Mono" font-weight="800" font-size="26" fill="#22D353">$</text><text x="118" y="505" font-family="JetBrains Mono" font-weight="800" font-size="26" fill="#FAFAFA">npx t3-wrapped</text>
-<text x="64" y="578" font-family="JetBrains Mono" font-weight="500" font-size="17" fill="#8B8B94">Unofficial · open source · computed locally, never uploaded</text>
-<g transform="translate(${W - cardW - 64} -24) rotate(4 ${cardW / 2} ${cardH / 2})"><rect x="-1" y="-1" width="${cardW + 2}" height="${cardH + 2}" rx="20" fill="#26262C"/>${nested}</g>
+<defs><pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M48 0H0V48" fill="none" stroke="#fff" stroke-opacity="0.035"/></pattern>
+<radialGradient id="fade" cx="0.42" cy="0.4" r="0.75"><stop offset="0.35" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000"/></radialGradient></defs>
+<rect width="${W}" height="${H}" fill="#000"/><rect width="${W}" height="${H}" fill="url(#grid)"/><rect width="${W}" height="${H}" fill="url(#fade)"/>
+${markSvg(64, 60, 40)}<text x="116" y="88" font-family="JetBrains Mono" font-weight="500" font-size="23" fill="#F5F5F5">t3-wrapped</text>
+${mono(64, 196, 15, "#A3A3A3", "UNOFFICIAL · 2026 YEAR IN REVIEW · 100% LOCAL", 500, 2.4)}
+${display(282, "Your year in")}${display(356, "T3 Code,")}${display(430, "wrapped.")}
+<rect x="64" y="482" width="${commandWidth}" height="58" rx="10" fill="#0A0A0A" stroke="#fff" stroke-opacity="0.14"/>
+${mono(86, 518, 21, "#6E8BFF", "$", 500)}${mono(114, 518, 21, "#F5F5F5", COMMAND)}
+<g transform="translate(${W - cardW - 72} -34) rotate(4 ${cardW / 2} ${cardH / 2})"><rect x="-1" y="-1" width="${cardW + 2}" height="${cardH + 2}" rx="20" fill="#262626"/>${nested}</g>
 </svg>`;
 
 const dir = fontDirectory();

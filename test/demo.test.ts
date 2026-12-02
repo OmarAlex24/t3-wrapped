@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { validateWrappedData } from "../src/core/share";
-import { buildDemoWrapped } from "../src/metrics/demo-report";
+import { buildDemoGitWrapped, buildDemoWrapped } from "../src/metrics/demo-report";
 
 describe("demo generator", () => {
   it("is deterministic for a year and preserves the showcase headlines", () => {
@@ -44,5 +44,19 @@ describe("demo generator", () => {
     const fixture = JSON.parse(readFileSync("fixtures/demo-2026.json", "utf8"));
     expect(fixture).toEqual(buildDemoWrapped(2026));
     expect(() => validateWrappedData(fixture)).not.toThrow();
+  });
+
+  it("keeps the Git-only fixture in sync, with the same commits and no T3 Code activity", () => {
+    const fixture = JSON.parse(readFileSync("fixtures/demo-git-2026.json", "utf8"));
+    expect(fixture).toEqual(buildDemoGitWrapped(2026));
+    expect(() => validateWrappedData(fixture)).not.toThrow();
+    expect(fixture.git).toEqual(buildDemoWrapped(2026).git);
+    expect(fixture).toMatchObject({
+      sources: { demo: true, stateDb: "none", tokenSource: "none" },
+      activity: { runs: 0, threads: 0 },
+      rhythm: { unit: "commits" },
+      tokens: null,
+      cost: null,
+    });
   });
 });

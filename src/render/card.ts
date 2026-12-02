@@ -127,7 +127,7 @@ function sparkle(cx: number, cy: number, size: number, fill: string): string {
 /** The t3-wrapped mark: a white rounded square holding a wrapped-parcel glyph. 48 units square. */
 export function markSvg(x: number, y: number, size: number, paper = "#FFFFFF", ink = "#09090B"): string {
   const k = size / 48;
-  return `<g transform="translate(${r(x)} ${r(y)}) scale(${r(k * 1000) / 1000})"><rect width="48" height="48" rx="13" fill="${paper}"/><path d="M12 20h24v16a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3z" fill="${ink}"/><path d="M10 15.5a2.5 2.5 0 0 1 2.5-2.5h23a2.5 2.5 0 0 1 2.5 2.5V18H10z" fill="${ink}"/><path d="M21.5 20h5v19h-5zM21.5 13h5v5h-5z" fill="${paper}"/><path d="M24 12.5c-2-4-7.5-5-8.5-2.5S19 13 24 12.5zM24 12.5c2-4 7.5-5 8.5-2.5S29 13 24 12.5z" fill="none" stroke="${ink}" stroke-width="2.6" stroke-linejoin="round"/></g>`;
+  return `<g transform="translate(${r(x)} ${r(y)}) scale(${r(k * 1000) / 1000})"><rect width="48" height="48" rx="13" fill="${paper}"/><path d="M11 15a4 4 0 0 1 4-4h3v7h-7zM22 11h11a4 4 0 0 1 4 4v3H22zM11 22h7v15h-3a4 4 0 0 1-4-4zM22 22h15v11a4 4 0 0 1-4 4H22z" fill="${ink}"/></g>`;
 }
 
 // ---------------------------------------------------------------------------------------------

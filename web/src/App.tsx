@@ -1,25 +1,30 @@
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { DISCLAIMER, type WrappedData } from "../../src/contract";
-import { WrappedDataError, decodeShare, validateWrappedData } from "../../src/core/share";
-import demoJson from "../../fixtures/demo-2026.json";
-import { cardDataUrl } from "./card-image";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { DISCLAIMER, type ThemeId, type WrappedData } from "../../src/contract";
+import { formatCompact, formatInt } from "../../src/core/format";
+import { decodeShare } from "../../src/core/share";
 import { Mark } from "./Mark";
-import { Story, themeVars } from "./story/Story";
-import { getTheme } from "../../src/render/index";
-
-const demo = demoJson as unknown as WrappedData;
-const REPO_URL = "https://github.com/OmarAlex24/t3-wrapped";
-const COMMAND = "npx t3-wrapped";
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
+import { CopyCommand } from "./site/CopyCommand";
+import { CLI_COMMAND, DEMO, DEMO_FILES, DEMO_STDOUT, REPO, REPO_URL } from "./site/content";
+import { Alert, Dropzone, type Problem } from "./site/Dropzone";
+import { ArrowOut, Check, GitHubIcon, Play } from "./site/icons";
+import { DEFAULT_PREVIEW, Showcase, previewShowsCost, type Preview } from "./site/Showcase";
+import { Story } from "./story/Story";
 
 type Source = "demo" | "file" | "link";
 
-interface Problem {
-  where: "link" | "file";
-  message: string;
-  /** Validator detail, shown quietly for files. Codec internals of a broken link are not useful. */
-  detail?: string;
+interface OpenStory {
+  /** Distinguishes one opening from the next, so a new report never inherits the last one's slide. */
+  id: number;
+  data: WrappedData;
+  source: Source;
+  theme?: ThemeId;
+  showCost?: boolean;
 }
+
+const LINK_PROBLEM: Problem = {
+  where: "link",
+  message: "This share link is broken or incomplete. Ask for a fresh link, or open the JSON file below.",
+};
 
 function readShareHash(): { data: WrappedData } | { error: Problem } | null {
   const hash = window.location.hash;
@@ -27,32 +32,53 @@ function readShareHash(): { data: WrappedData } | { error: Problem } | null {
   try {
     return { data: decodeShare(hash) };
   } catch {
-    return {
-      error: { where: "link", message: "This share link looks broken or incomplete. Ask for a fresh link, or open the JSON file instead." },
-    };
+    return { error: LINK_PROBLEM };
   }
 }
 
-function Alert({ problem, onDismiss }: { problem: Problem; onDismiss: () => void }) {
-  return (
-    <div className="alert" role="alert">
-      <strong>Couldn't open that.</strong>
-      <span>{problem.message}</span>
-      {problem.detail ? <span className="alert__detail">{problem.detail}</span> : null}
-      <button type="button" className="link-btn" onClick={onDismiss}>
-        Dismiss
-      </button>
-    </div>
-  );
+function clearShareHash() {
+  if (window.location.hash.startsWith("#data=")) history.replaceState(null, "", window.location.pathname + window.location.search);
 }
+
+/** Delay for the one-shot entrance of a `data-rise` element. */
+function rise(ms: number): CSSProperties {
+  return { "--d": `${ms}ms` } as CSSProperties;
+}
+
+const demo = DEMO.hybrid;
+const git = demo.git;
+
+const SOURCES = [
+  { name: "statev2.sqlite", role: "Agent runs, threads, subagents, checkpoints and PRs", status: "Read-only" },
+  { name: "state.sqlite", role: "Turns from before the v2 database, on days without runs", status: "Legacy" },
+  { name: "usage-scan-cache", role: "Token totals, cache hits and what they would cost", status: "Deduped" },
+  { name: "Local Git repos", role: "Your commits, lines changed and languages", status: "By SHA" },
+];
+
+const RESILIENT = [
+  { lead: "Read-only SQLite.", rest: "Aggregate queries only. Nothing is copied or written." },
+  { lead: "Worktree and SHA dedupe.", rest: "A commit counts once across every clone." },
+  { lead: "Transcript fallback.", rest: "Recovers tokens from Claude and Codex session logs." },
+  { lead: "Multi-machine merge.", rest: <>Repeat <code>--data-dir</code>; shared usage counts once.</> },
+];
+
+const LOCAL = [
+  { lead: "Zero uploads.", rest: <>This site has no backend or analytics. The CLI is offline unless you pass <code>--avatar github:</code>.</> },
+  { lead: "Aggregates only.", rest: <>Prompts and code never reach the output. <code>--private</code> hides names.</> },
+  { lead: "Fragment share links.", rest: <><code>--share-url</code> keeps the summary after the <code>#</code>, which browsers never send.</> },
+  { lead: "MIT licensed.", rest: "The CLI, the renderer and this site are on GitHub." },
+];
 
 export function App() {
   const [initial] = useState(readShareHash);
-  const [story, setStory] = useState<{ data: WrappedData; source: Source } | null>(
-    initial && "data" in initial ? { data: initial.data, source: "link" } : null,
-  );
+  const [story, setStory] = useState<OpenStory | null>(initial && "data" in initial ? { id: 0, data: initial.data, source: "link" } : null);
   const [error, setError] = useState<Problem | null>(initial && "error" in initial ? initial.error : null);
+  const [preview, setPreview] = useState<Preview>(DEFAULT_PREVIEW);
+  const [scrolled, setScrolled] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
+  const opened = useRef(0);
+  const demoButton = useRef<HTMLButtonElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
 
   // The share link can change while the page is open (pasting a new link into the address bar).
   useEffect(() => {
@@ -61,7 +87,7 @@ export function App() {
       if (!result) return;
       if ("data" in result) {
         setError(null);
-        setStory({ data: result.data, source: "link" });
+        setStory({ id: (opened.current += 1), data: result.data, source: "link" });
       } else {
         setStory(null);
         setError(result.error);
@@ -71,255 +97,294 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const open = (data: WrappedData, source: Source) => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  // The nav gains its hairline once the page has scrolled; an observer avoids a scroll listener.
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => setScrolled(entry ? !entry.isIntersecting : false));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const open = (next: Omit<OpenStory, "id">) => {
+    // A file dropped with nothing focused leaves the body active, which cannot take focus back.
+    const active = document.activeElement;
+    opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
     setError(null);
-    setStory({ data, source });
+    setStory({ ...next, id: (opened.current += 1) });
   };
+  const openDemo = () => open({ data: DEMO[preview.mode], source: "demo", theme: preview.theme, showCost: previewShowsCost(preview) });
 
   const close = () => {
-    if (story?.source === "link") history.replaceState(null, "", window.location.pathname + window.location.search);
+    if (story?.source === "link") clearShareHash();
     setStory(null);
     // The page is inert until the overlay unmounts, so focus can only return after that commit.
-    requestAnimationFrame(() => opener.current?.focus());
+    requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : demoButton.current)?.focus());
+  };
+
+  const dismiss = () => {
+    if (error?.where === "link") clearShareHash();
+    setError(null);
   };
 
   return (
     <>
-      <div className="site" style={themeVars(getTheme("neon"))} aria-hidden={story ? true : undefined} inert={story ? true : undefined}>
-        <header className="nav">
-          <a className="nav__brand" href="./" aria-label="t3-wrapped home">
-            <Mark size={30} />
-            <span>t3-wrapped</span>
-          </a>
-          <a className="nav__link" href={REPO_URL} target="_blank" rel="noreferrer">
-            GitHub ↗
-          </a>
+      <div className="lp" aria-hidden={story ? true : undefined} inert={story ? true : undefined}>
+        <a className="lp-skip" href="#main">
+          Skip to content
+        </a>
+        <div ref={sentinel} className="lp-sentinel" aria-hidden="true" />
+        <header className={`lp-nav${scrolled ? " is-scrolled" : ""}`}>
+          <nav className="lp-nav-inner" aria-label="Primary">
+            <a className="lp-brand" href="./" aria-label="t3-wrapped home">
+              <Mark size={22} />
+              <span>t3-wrapped</span>
+            </a>
+            <div className="lp-nav-right">
+              <a className="lp-nav-link lp-nav-wide" href="#how">
+                How it works
+              </a>
+              <a className="lp-nav-link lp-nav-wide" href="#privacy">
+                Privacy
+              </a>
+              <button type="button" className="lp-nav-link" onClick={openDemo}>
+                Live demo
+              </button>
+              <a className="lp-repo" href={REPO_URL} target="_blank" rel="noreferrer" aria-label={`${REPO} on GitHub`}>
+                <GitHubIcon />
+                <span>{REPO}</span>
+              </a>
+            </div>
+          </nav>
         </header>
 
-        <main>
-          <section className="hero">
-            <div className="hero__copy">
-              <p className="eyebrow">Unofficial · Open source · Year in Review</p>
-              <h1 className="hero__title">
-                Your <span className="hl hl--0">Year</span> in <span className="hl hl--1">T3&nbsp;Code</span>, <span className="hl hl--4">Wrapped.</span>
-              </h1>
-              <p className="hero__lede">
-                Agent runs, commits, streaks, subagent swarms, tokens and your ride-or-die models, turned into a story and a card worth posting.
-                Computed on your machine from your local T3 Code data and Git history.
+        <main id="main" tabIndex={-1}>
+          <section className="lp-hero">
+            <div className="lp-hero-grid" aria-hidden="true" />
+            <div className="lp-container lp-hero-inner">
+              <p className="lp-pill" data-rise>
+                <i className="lp-pill-dot" aria-hidden="true" />
+                <span>Unofficial</span>
+                <span className="lp-pill-wide">{demo.period.label} year in review</span>
+                <span>100% local</span>
               </p>
-              {error?.where === "link" ? <Alert problem={error} onDismiss={() => setError(null)} /> : null}
-              <CopyCommand />
-              <div className="hero__actions">
-                <button type="button" className="btn btn--primary btn--lg" onClick={() => open(demo, "demo")}>
-                  ▶ Try Live Demo
-                </button>
-                <a className="btn btn--ghost btn--lg" href="#how">
-                  How it works
-                </a>
+              <h1 className="lp-display lp-hero-title">
+                <span data-rise style={rise(60)}>
+                  Your year in T3 Code,
+                </span>
+                <br />
+                <span data-rise style={rise(150)}>
+                  wrapped.
+                </span>
+              </h1>
+              <p className="lp-hero-sub" data-rise style={rise(260)}>
+                One command reads your local T3 Code database, usage cache and Git repos, then writes a shareable card and an interactive story.
+                Nothing is uploaded.
+              </p>
+
+              {error?.where === "link" ? <Alert problem={error} onDismiss={dismiss} /> : null}
+
+              <div className="lp-hero-actions" data-rise style={rise(350)}>
+                <div className="lp-hero-buttons">
+                  <button ref={demoButton} type="button" className="lp-btn lp-btn-primary lp-btn-lg" onClick={openDemo}>
+                    <Play />
+                    Try live demo
+                  </button>
+                  <a className="lp-source" href={REPO_URL} target="_blank" rel="noreferrer">
+                    <GitHubIcon />
+                    <span>View source on GitHub</span>
+                    <ArrowOut />
+                  </a>
+                </div>
+                <CopyCommand />
+                <p className="lp-fineprint">Needs Node.js 22.13 or newer. Writes a PNG, an HTML story and a JSON summary.</p>
+              </div>
+
+              {/* The rise wrapper is separate so the entrance transform never touches the stage layout. */}
+              <div data-rise style={rise(460)}>
+                <Showcase preview={preview} onChange={setPreview} onPlay={openDemo} />
               </div>
             </div>
-            <div className="hero__card">
-              <img src={cardDataUrl(demo, { theme: "neon", format: "story" })} alt="Example t3-wrapped card for a demo user" width={1080} height={1920} />
-            </div>
           </section>
 
-          <section className="drop-section" aria-labelledby="drop-title">
-            <h2 id="drop-title" className="section-title">
-              Already ran it?
-            </h2>
-            {error?.where === "file" ? <Alert problem={error} onDismiss={() => setError(null)} /> : null}
-            <Dropzone onData={(data) => open(data, "file")} onError={setError} />
-          </section>
+          <section id="how" className="lp-section">
+            <div className="lp-container lp-split">
+              <div className="lp-sources">
+                <div className="lp-tile lp-sources-card">
+                  <div className="lp-sources-head">
+                    <span className="lp-eyebrow">Local sources</span>
+                    <span className="lp-sources-count">4 merged</span>
+                  </div>
+                  <ul className="lp-sources-list">
+                    {SOURCES.map((source) => (
+                      <li key={source.name}>
+                        <span className="lp-status-dot" aria-hidden="true" />
+                        <code>{source.name}</code>
+                        <span className="lp-sources-role">{source.role}</span>
+                        <span className="lp-sources-status">{source.status}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {git ? (
+                    <p className="lp-sources-foot">
+                      <span className="lp-add">+{formatCompact(git.linesAdded)}</span> <span className="lp-del">−{formatCompact(git.linesDeleted)}</span>
+                      <span>{formatInt(git.activeRepos)} repos</span>
+                      <span>{formatInt(demo.activity.activeDays)} active days</span>
+                    </p>
+                  ) : null}
+                </div>
+                <div className="lp-trail" aria-hidden="true">
+                  <i />
+                  <b />
+                  <i />
+                </div>
+                <div className="lp-merged">
+                  <p className="lp-merged-chip">
+                    <span>{formatInt(demo.activity.runs)} runs</span>
+                    {git ? <span>{formatInt(git.commits)} commits</span> : null}
+                    {demo.tokens ? <span>{formatCompact(demo.tokens.total)} tokens</span> : null}
+                  </p>
+                  <p className="lp-fallback">
+                    <span className="lp-fallback-dot" aria-hidden="true" />
+                    Wiped your database? It falls back to Git and provider transcripts.
+                  </p>
+                </div>
+              </div>
 
-          <section id="how" className="how" aria-labelledby="how-title">
-            <h2 id="how-title" className="section-title">
-              How it works
-            </h2>
-            <div className="bento">
-              <article className="tile tile--0">
-                <span className="tile__num">01</span>
-                <h3>Run one command</h3>
-                <p>
-                  <code>{COMMAND}</code> reads your T3 Code data and Git history, read-only. Wiped <code>~/.t3/userdata</code>? Still works.
+              <div className="lp-copy">
+                <p className="lp-eyebrow">How it works</p>
+                <h2 className="lp-h2">
+                  Every run, token and commit. <br className="lp-wide-br" />
+                  Even after a wiped database.
+                </h2>
+                <p className="lp-lede">
+                  t3-wrapped merges your T3 Code databases, usage cache and local Git history into one timeline, without counting migrated history or
+                  worktrees twice. The numbers shown are the sample year.
                 </p>
-              </article>
-              <article className="tile tile--1">
-                <span className="tile__num">02</span>
-                <h3>Get your Wrapped</h3>
-                <p>A shareable PNG card, an interactive story you can open offline, and a small JSON summary.</p>
-              </article>
-              <article className="tile tile--4">
-                <span className="tile__num">03</span>
-                <h3>Share if you want</h3>
-                <p>Post the card, or send a link that carries the summary inside the URL fragment. Servers never see it.</p>
-              </article>
+                <ul className="lp-checklist">
+                  {RESILIENT.map((point) => (
+                    <li key={point.lead}>
+                      <Check />
+                      <span>
+                        <strong>{point.lead}</strong> {point.rest}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
-            <div className="private">
-              <h3>What stays private</h3>
-              <ul>
-                <li>
-                  <strong>Aggregates only.</strong> Counts, streaks and shares. Never message text, prompts, code, commit messages, file paths or thread titles.
-                </li>
-                <li>
-                  <strong>Nothing leaves your machine</strong> unless you choose to share the card, the file or a link.
-                </li>
-                <li>
-                  <strong>This site has no backend.</strong> Dropped files are read in your browser, and there are no analytics or trackers.
-                </li>
-                <li>
-                  <strong>Your call on the details.</strong> <code>--private</code> replaces project and repo names, <code>--no-cost</code> removes
-                  every dollar figure.
-                </li>
-                <li>
-                  <strong>Git, on your terms.</strong> <code>--repos &lt;dir&gt;</code> picks where to look for repositories, <code>--no-git</code>{" "}
-                  leaves Git out entirely.
-                </li>
-              </ul>
+          </section>
+
+          <section id="privacy" className="lp-section">
+            <div className="lp-container">
+              <div className="lp-head-center">
+                <p className="lp-eyebrow">Open and local</p>
+                <h2 className="lp-h2">
+                  Computed on your machine. <br className="lp-wide-br" />
+                  Nothing uploaded.
+                </h2>
+              </div>
+              <div className="lp-open-grid">
+                <div className="lp-tile lp-term">
+                  <div className="lp-term-head">
+                    <span className="lp-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    <span className="lp-term-title">~</span>
+                  </div>
+                  <pre className="lp-term-body" role="region" tabIndex={0} aria-label="Output of the demo command">
+                    <span className="lp-term-line">
+                      <span className="lp-term-prompt">$</span> {CLI_COMMAND.replace("--open", "--demo --open")}
+                    </span>
+                    {DEMO_STDOUT.map((line, index) => (
+                      <span key={index} className={`lp-term-line${index === 0 ? " is-title" : " is-dim"}`}>
+                        {line || " "}
+                      </span>
+                    ))}
+                    <span className="lp-term-line"> </span>
+                    {DEMO_FILES.map((line) => (
+                      <span key={line} className="lp-term-line">
+                        <span className="lp-term-ok">{line.slice(0, 5)}</span>
+                        {line.slice(5)}
+                      </span>
+                    ))}
+                  </pre>
+                </div>
+
+                <div className="lp-tile lp-pitch">
+                  <ul className="lp-pitch-list">
+                    {LOCAL.map((point) => (
+                      <li key={point.lead}>
+                        <Check size={13} />
+                        <span>
+                          <strong>{point.lead}</strong> {point.rest}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="lp-pitch-drop">
+                    <p className="lp-eyebrow">Already ran it?</p>
+                    {error?.where === "file" ? <Alert problem={error} onDismiss={dismiss} /> : null}
+                    <Dropzone onData={(data) => open({ data, source: "file" })} onError={setError} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="lp-section lp-cta">
+            <div className="lp-container">
+              <h2 className="lp-display lp-cta-title">Ready to see your year?</h2>
+              <div className="lp-cta-cli">
+                <CopyCommand />
+              </div>
+              <div className="lp-cta-actions">
+                <button type="button" className="lp-btn lp-btn-primary lp-btn-lg" onClick={openDemo}>
+                  <Play />
+                  Launch live demo
+                </button>
+                <a className="lp-btn lp-btn-ghost lp-btn-lg" href={REPO_URL} target="_blank" rel="noreferrer">
+                  <GitHubIcon />
+                  View on GitHub
+                </a>
+              </div>
             </div>
           </section>
         </main>
 
-        <footer className="footer">
-          <div className="footer__brand">
-            <Mark size={26} />
-            <span>t3-wrapped</span>
+        <footer className="lp-footer">
+          <div className="lp-footer-inner">
+            <div className="lp-footer-brand">
+              <Mark size={20} />
+              <span>t3-wrapped.com</span>
+            </div>
+            <div className="lp-footer-links">
+              <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer">
+                MIT License
+              </a>
+              <a href={REPO_URL} target="_blank" rel="noreferrer">
+                GitHub
+              </a>
+            </div>
+            <p className="lp-disclaimer">{DISCLAIMER}</p>
           </div>
-          <p className="footer__disclaimer">{DISCLAIMER}</p>
-          <p className="footer__links">
-            <a href={REPO_URL} target="_blank" rel="noreferrer">
-              Source on GitHub
-            </a>
-            <span aria-hidden="true"> · </span>
-            <span>MIT licensed</span>
-          </p>
         </footer>
       </div>
 
       {story ? (
         <div className="story-overlay" role="dialog" aria-modal="true" aria-label="Your Wrapped story">
-          <Story key={story.source + String(story.data.generatedAt)} data={story.data} onClose={close} />
+          <Story
+            key={story.id}
+            data={story.data}
+            initialTheme={story.theme}
+            initialShowCost={story.showCost}
+            closeLabel="Back to t3-wrapped.com"
+            onClose={close}
+          />
         </div>
       ) : null}
     </>
-  );
-}
-
-function CopyCommand() {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(COMMAND);
-    } catch {
-      // Clipboard access can be denied (insecure context, permissions); fall back to a selection.
-      const range = document.createRange();
-      const node = document.getElementById("command-text");
-      if (!node) return;
-      range.selectNodeContents(node);
-      window.getSelection()?.removeAllRanges();
-      window.getSelection()?.addRange(range);
-      return;
-    }
-    setCopied(true);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setCopied(false), 1800);
-  };
-  return (
-    <div className="terminal">
-      <div className="terminal__bar" aria-hidden="true">
-        <span />
-        <span />
-        <span />
-      </div>
-      <div className="terminal__body">
-        <code>
-          <span className="terminal__prompt" aria-hidden="true">
-            $
-          </span>{" "}
-          <span id="command-text">{COMMAND}</span>
-        </code>
-        <button type="button" className={`copy${copied ? " is-copied" : ""}`} onClick={copy} aria-label={copied ? "Copied" : `Copy ${COMMAND}`}>
-          {copied ? "Copied ✓" : "Copy"}
-        </button>
-      </div>
-      <span className="sr-only" aria-live="polite">
-        {copied ? "Command copied to clipboard" : ""}
-      </span>
-    </div>
-  );
-}
-
-function Dropzone({ onData, onError }: { onData: (data: WrappedData) => void; onError: (problem: Problem) => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [over, setOver] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const read = async (file: File | undefined) => {
-    if (!file) return;
-    if (file.size > MAX_FILE_BYTES) {
-      onError({ where: "file", message: `${file.name} is too large to be a t3-wrapped summary.` });
-      return;
-    }
-    setBusy(true);
-    try {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(await file.text());
-      } catch {
-        onError({ where: "file", message: `${file.name} isn't valid JSON. Drop the t3-wrapped-<year>.json file the CLI wrote.` });
-        return;
-      }
-      try {
-        onData(validateWrappedData(parsed));
-      } catch (error) {
-        onError({
-          where: "file",
-          message: `${file.name} doesn't look like a t3-wrapped summary.`,
-          detail: error instanceof WrappedDataError ? error.message : undefined,
-        });
-      }
-    } finally {
-      setBusy(false);
-      if (input.current) input.current.value = "";
-    }
-  };
-
-  const onDrop = (event: DragEvent) => {
-    event.preventDefault();
-    setOver(false);
-    void read(event.dataTransfer.files[0]);
-  };
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      input.current?.click();
-    }
-  };
-
-  return (
-    <div
-      className={`dropzone${over ? " is-over" : ""}`}
-      role="button"
-      tabIndex={0}
-      aria-describedby="drop-help"
-      onClick={() => input.current?.click()}
-      onKeyDown={onKeyDown}
-      onDragOver={(event) => {
-        event.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={onDrop}
-    >
-      <input ref={input} type="file" accept=".json,application/json" hidden onChange={(event) => void read(event.target.files?.[0])} />
-      <span className="dropzone__icon" aria-hidden="true">
-        ⇣
-      </span>
-      <span className="dropzone__title">{busy ? "Reading…" : <>Drop your <code>t3-wrapped.json</code></>}</span>
-      <span id="drop-help" className="dropzone__help">
-        or click to browse. The file is read locally in your browser and never uploaded.
-      </span>
-    </div>
   );
 }
