@@ -4,7 +4,9 @@ import { safeAvatarImageUri } from "../../src/core/avatar-image";
 import { buildCardSvg } from "../../src/render/index";
 import { buildCardModel } from "../../src/render/model";
 import { renderCardPng } from "../../src/render/node";
-import { SAMPLES, emptyData, gitOnlyData, hybridData, hybridLeanData, omarData, opsSparseData, pngDataUri, sparseData, v1Data } from "./samples";
+import { measureText } from "../../src/render/text";
+import { PAPER } from "../../src/render/themes";
+import { SAMPLES, emptyData, gitOnlyData, hugeData, hybridData, hybridLeanData, omarData, opsSparseData, pngDataUri, sparseData, v1Data } from "./samples";
 
 /** Text node contents of an SVG, unescaped. */
 function texts(svg: string): string[] {
@@ -158,6 +160,35 @@ describe("signature card", () => {
     // Every day tied: no day stands out, so none is orange.
     const flat = buildCardSvg(SAMPLES.huge!);
     expect(flat.slice(flat.indexOf('<g id="heatmap">'))).not.toContain("#FF4D00");
+  });
+
+  it("keys the cadence colours in its header without crowding the label or the day count", () => {
+    const wide = hugeData();
+    wide.activity = { ...wide.activity, activeDays: 1_234_567 };
+    const swatches = ["#E4E1D7", "#B8B4A8", "#6B685F", PAPER.ink, PAPER.signal];
+    for (const data of [omarData(), wide]) {
+      for (const format of CARD_FORMATS) {
+        const svg = buildCardSvg(data, { format });
+        const header = svg.slice(svg.lastIndexOf("CADENCE</text>") - 400, svg.indexOf('<g id="heatmap">'));
+        const span = (label: string) => {
+          const tag = new RegExp(`<text ([^>]*)>${label}</text>`).exec(header)?.[1];
+          expect(tag, `${format}: ${label}`).toBeDefined();
+          const attr = (name: string) => new RegExp(`${name}="([^"]*)"`).exec(tag!)?.[1];
+          const x = Number(attr("x"));
+          const width = measureText(label, attr("font-weight") === "800" ? "mono800" : "mono500", Number(attr("font-size")), Number(attr("letter-spacing") ?? 0));
+          return attr("text-anchor") === "end" ? [x - width, x] : [x, x + width];
+        };
+        const model = buildCardModel(data, { showCost: true });
+        const title = span(`${model.yearLabel} CADENCE`);
+        const less = span("LESS");
+        const peak = span("PEAK");
+        const days = span(model.activeDaysLabel.toUpperCase());
+        expect(less[0]! - title[1]!, format).toBeGreaterThan(24);
+        expect(days[0]! - peak[1]!, format).toBeGreaterThan(24);
+        const keyCells = [...header.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="[\d.]+" height="[\d.]+" fill="(#\w+)"\/>/g)].filter((m) => Number(m[1]) > less[1]! && Number(m[1]) < peak[0]!);
+        expect(keyCells.map((m) => m[2]), format).toEqual(swatches);
+      }
+    }
   });
 
   it("rasterizes the photo with resvg", async () => {

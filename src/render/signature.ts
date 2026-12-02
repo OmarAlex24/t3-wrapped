@@ -387,10 +387,6 @@ function cadence(ctx: Ctx, box: Box): string {
   const inner = box.w - pad * 2;
   const out = [frame(box, 1, P.hairline)];
   const headBase = box.y + pad + 15 * s * CAP.mono800;
-  out.push(heading(ctx, null, `${model.yearLabel} CADENCE`, x0, headBase, inner * 0.55));
-  out.push(
-    fitted(model.activeDaysLabel.toUpperCase(), { x: x0 + inner, y: headBase, font: "mono800", maxWidth: inner * 0.4, maxSize: 15 * s, minSize: 11 * s, fill: P.graphite, anchor: "end", tracking: TRACK }).svg,
-  );
   const { cells, cols, first } = heatmapCells(ctx.data);
   const tickSize = 12 * s;
   const tickH = tickSize * CAP.mono500 + 12 * s;
@@ -403,6 +399,27 @@ function cadence(ctx: Ctx, box: Box): string {
   const left = x0 + Math.max(0, (inner - gridW) / 2);
   const gridTop = top + tickH + Math.max(0, (availH - gridH) / 2);
   const tickBase = gridTop - 12 * s;
+  const fills = [theme.heat[0], theme.heat[1], theme.heat[2], theme.heat[3], theme.heat[3], theme.heat[4]];
+
+  // Header: the label on the left; the intensity key and the day count share the right, each within a
+  // fixed budget so long labels shrink instead of colliding. The key's swatches are the matrix's own cells.
+  const capMid = headBase - (15 * s * CAP.mono800) / 2;
+  out.push(heading(ctx, null, `${model.yearLabel} CADENCE`, x0, headBase, inner * 0.35));
+  const days = fitted(model.activeDaysLabel.toUpperCase(), { x: x0 + inner, y: headBase, font: "mono800", maxWidth: inner * 0.3, maxSize: 15 * s, minSize: 11 * s, fill: P.graphite, anchor: "end", tracking: TRACK });
+  out.push(days.svg);
+  const key = { y: centred(capMid, tickSize, "mono500"), font: "mono500" as const, size: tickSize, fill: P.graphite, tracking: 0.06 };
+  const keyGap = 8 * s;
+  const divider = x0 + inner - days.width - 20 * s;
+  out.push(vhair(divider, capMid - 9 * s, 18 * s));
+  const peakEnd = divider - 20 * s;
+  out.push(text("PEAK", { ...key, x: peakEnd, anchor: "end" }));
+  const swatches = [fills[0], fills[1], fills[2], fills[3], fills[5]];
+  const swatchEnd = peakEnd - measureText("PEAK", "mono500", tickSize, key.tracking * tickSize) - keyGap;
+  const swatchStart = swatchEnd - (swatches.length * pitch - (pitch - cell));
+  swatches.forEach((fill, i) => {
+    out.push(`<rect x="${r(swatchStart + i * pitch)}" y="${r(capMid - cell / 2)}" width="${r(cell)}" height="${r(cell)}" fill="${fill}"/>`);
+  });
+  out.push(text("LESS", { ...key, x: swatchStart - keyGap, anchor: "end" }));
   // Level 4 is a whole quartile of active days, so only its busiest twentieth is signal orange.
   const busiest = cells
     .filter((c) => c.level > 0 && c.count > 0)
@@ -413,7 +430,6 @@ function cadence(ctx: Ctx, box: Box): string {
   // Ties at the threshold must not flood the matrix: then only days that stand above it count.
   const strict = cells.filter((c) => c.level === 4 && c.count >= floor).length > Math.max(2, quota * 2);
   const isPeak = (c: { level: number; count: number }) => c.level === 4 && (strict ? c.count > floor : c.count >= floor);
-  const fills = [theme.heat[0], theme.heat[1], theme.heat[2], theme.heat[3], theme.heat[3], theme.heat[4]];
   const byLevel: string[][] = fills.map(() => []);
   let lastTick = -Infinity;
   cells.forEach((c, k) => {
