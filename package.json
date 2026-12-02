@@ -1,0 +1,54 @@
+{
+  "name": "t3-wrapped",
+  "version": "0.1.0",
+  "description": "Your year in T3 Code, wrapped. An unofficial, community-made Year in Review CLI, shareable card, and interactive story.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "t3-wrapped": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "assets/fonts",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "npm run build:story && npm run build:cli",
+    "build:cli": "tsup",
+    "build:story": "vite build --config web/vite.story.config.ts",
+    "build:web": "vite build --config web/vite.config.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
+    "test": "vitest run",
+    "demo": "node dist/cli.js --demo --out out"
+  },
+  "keywords": [
+    "t3-code",
+    "wrapped",
+    "year-in-review",
+    "cli",
+    "coding-agents"
+  ],
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "fflate": "^0.8.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  }
+}
