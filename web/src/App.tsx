@@ -3,9 +3,9 @@ import { DISCLAIMER, type ThemeId, type WrappedData } from "../../src/contract";
 import { formatCompact, formatInt } from "../../src/core/format";
 import { decodeShare } from "../../src/core/share";
 import { Mark } from "./Mark";
-import { CopyCommand } from "./site/CopyCommand";
 import { CLI_COMMAND, DEMO, DEMO_FILES, DEMO_STDOUT, REPO, REPO_URL } from "./site/content";
 import { Alert, Dropzone, type Problem } from "./site/Dropzone";
+import { LaunchCard, PromptBar } from "./site/Launch";
 import { ArrowOut, Check, GitHubIcon, Play } from "./site/icons";
 import { DEFAULT_PREVIEW, Showcase, previewShowsCost, type Preview } from "./site/Showcase";
 import { Story } from "./story/Story";
@@ -74,6 +74,7 @@ export function App() {
   const [story, setStory] = useState<OpenStory | null>(initial && "data" in initial ? { id: 0, data: initial.data, source: "link" } : null);
   const [error, setError] = useState<Problem | null>(initial && "error" in initial ? initial.error : null);
   const [preview, setPreview] = useState<Preview>(DEFAULT_PREVIEW);
+  const [handle, setHandle] = useState("");
   const [scrolled, setScrolled] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const opened = useRef(0);
@@ -185,19 +186,18 @@ export function App() {
               {error?.where === "link" ? <Alert problem={error} onDismiss={dismiss} /> : null}
 
               <div className="lp-hero-actions" data-rise style={rise(350)}>
+                <LaunchCard handle={handle} onHandle={setHandle} />
                 <div className="lp-hero-buttons">
-                  <button ref={demoButton} type="button" className="lp-btn lp-btn-primary lp-btn-lg" onClick={openDemo}>
+                  <button ref={demoButton} type="button" className="lp-btn lp-btn-ghost" onClick={openDemo}>
                     <Play />
-                    Try live demo
+                    Try Live Demo
                   </button>
                   <a className="lp-source" href={REPO_URL} target="_blank" rel="noreferrer">
                     <GitHubIcon />
-                    <span>View source on GitHub</span>
+                    <span>View on GitHub</span>
                     <ArrowOut />
                   </a>
                 </div>
-                <CopyCommand />
-                <p className="lp-fineprint">Needs Node.js 22.13 or newer. Writes a PNG, an HTML story and a JSON summary.</p>
               </div>
 
               {/* The rise wrapper is separate so the entrance transform never touches the stage layout. */}
@@ -338,16 +338,17 @@ export function App() {
             <div className="lp-container">
               <h2 className="lp-display lp-cta-title">Ready to see your year?</h2>
               <div className="lp-cta-cli">
-                <CopyCommand />
+                <PromptBar handle={handle} />
               </div>
               <div className="lp-cta-actions">
-                <button type="button" className="lp-btn lp-btn-primary lp-btn-lg" onClick={openDemo}>
+                <button type="button" className="lp-btn lp-btn-ghost" onClick={openDemo}>
                   <Play />
-                  Launch live demo
+                  Try Live Demo
                 </button>
-                <a className="lp-btn lp-btn-ghost lp-btn-lg" href={REPO_URL} target="_blank" rel="noreferrer">
+                <a className="lp-btn lp-btn-ghost" href={REPO_URL} target="_blank" rel="noreferrer">
                   <GitHubIcon />
                   View on GitHub
+                  <ArrowOut />
                 </a>
               </div>
             </div>

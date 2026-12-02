@@ -4,8 +4,6 @@ import demoJson from "../../../fixtures/demo-2026.json";
 
 export const REPO = "OmarAlex24/t3-wrapped";
 export const REPO_URL = `https://github.com/${REPO}`;
-/** Not on npm yet, so the GitHub specifier is the command that works today. */
-export const CLI_COMMAND = `npx github:${REPO} --open`;
 
 export type PreviewMode = "hybrid" | "git";
 
@@ -14,6 +12,38 @@ export const DEMO: Record<PreviewMode, WrappedData> = {
   hybrid: demoJson as unknown as WrappedData,
   git: demoGitJson as unknown as WrappedData,
 };
+
+/** GitHub's own limit, and the longest handle the CLI accepts. */
+const HANDLE_MAX = 39;
+/** What `--avatar github:` accepts. Any other name fails the whole run, so it gets no avatar flag. */
+const GITHUB_USERNAME = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+
+/**
+ * Whatever was typed or pasted, reduced to handle characters. The result is copied into a shell
+ * command, so nothing outside this set may survive: no spaces, quotes, `$`, `;` or a leading `@`.
+ */
+export function sanitizeHandle(input: string): string {
+  return input.replace(/[^A-Za-z0-9._-]/g, "").slice(0, HANDLE_MAX);
+}
+
+/** The flags a handle adds, with a trailing space. Blank leaves the CLI to read the handle from git config. */
+export function handleFlags(input: string): string {
+  const handle = sanitizeHandle(input);
+  if (handle === "") return "";
+  return GITHUB_USERNAME.test(handle) ? `--handle @${handle} --avatar github:${handle} ` : `--handle @${handle} `;
+}
+
+/** Not on npm yet, so the GitHub specifier is the command that works today. */
+export function buildCommand(handle = ""): string {
+  return `npx github:${REPO} ${handleFlags(handle)}--open`;
+}
+
+/** What a T3 Code user pastes into a thread so their agent runs the CLI for them. */
+export function buildPrompt(handle = ""): string {
+  return `Generate my ${DEMO.hybrid.period.year} T3 Wrapped by running ${buildCommand(handle)} --share-url and show me the PNG card and share link.`;
+}
+
+export const CLI_COMMAND = buildCommand();
 
 /** What `--demo` prints, verbatim. `test/site-content.test.ts` fails when the CLI and this drift apart. */
 export const DEMO_STDOUT = [

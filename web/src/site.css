@@ -27,7 +27,8 @@ html {
   --border-strong: rgba(255, 255, 255, 0.14);
   --accent: oklch(0.68 0.17 264);
   --cta: oklch(0.571 0.21 264);
-  --cta-hover: oklch(0.62 0.2 264);
+  /* Darker, not lighter: white text on a lighter cobalt drops under 4.5:1. */
+  --cta-hover: oklch(0.53 0.21 264);
   --ok: oklch(0.72 0.16 150);
   --warn: oklch(0.76 0.15 75);
   --del: oklch(0.7 0.17 22);
@@ -175,11 +176,6 @@ html {
   border-color: var(--border-strong);
   background: rgba(255, 255, 255, 0.02);
   color: var(--fg);
-}
-.lp-btn-lg {
-  padding: 14px 22px;
-  border-radius: 10px;
-  font-size: 15px;
 }
 
 /* ------------------------------------------------------------------ nav */
@@ -363,60 +359,172 @@ html {
   transform: translate(2px, -2px);
 }
 
+/* The hero call to action: tabs and a handle field over the text that gets copied. */
+.lp-launch {
+  width: min(680px, 100%);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-card);
+  text-align: left;
+}
+.lp-launch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.lp-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+}
+.lp-tab {
+  flex: 1;
+  padding: 7px 14px;
+  border-radius: 7px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  transition:
+    color 0.18s ease,
+    background-color 0.18s ease;
+}
+.lp-tab:hover {
+  color: var(--fg);
+}
+.lp-tab[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--fg);
+}
+.lp .lp-tab:focus-visible {
+  border-radius: 7px;
+}
+.lp-handle {
+  display: flex;
+  flex: 0 1 220px;
+  align-items: center;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  font-family: "JetBrains Mono", var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: text;
+  transition: border-color 0.18s ease;
+}
+.lp-handle:hover {
+  border-color: var(--border-strong);
+}
+.lp-handle:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in oklch, var(--accent) 45%, transparent);
+  outline-offset: 0;
+}
+.lp-handle-at {
+  color: var(--accent);
+  user-select: none;
+}
+.lp-handle input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  padding: 9px 0 9px 2px;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+}
+/* The field's own border and ring mark focus; a second ring inside it would only add noise. */
+.lp .lp-handle input:focus-visible {
+  outline: none;
+}
+.lp-handle input::placeholder {
+  color: var(--fg-meta);
+  opacity: 1;
+}
+.lp-launch-panel {
+  padding: 18px 18px 16px;
+}
+.lp-launch-text {
+  display: flex;
+  color: var(--fg);
+  font-family: "JetBrains Mono", var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.7;
+}
+.lp-launch-text code {
+  min-width: 0;
+  font: inherit;
+}
+/* A word moves to the next line whole, and only splits when it is wider than the line. */
+.lp-word {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.lp-word.is-flag {
+  color: var(--accent);
+}
+.lp-launch-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px 16px;
+  margin-top: 16px;
+}
+.lp-launch-note {
+  color: var(--fg-meta);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.lp-copybtn {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.lp-copybtn > span {
+  grid-area: 1 / 1;
+}
+/* Transparent, not hidden: the label still sizes the button and still names it. */
+.lp-copybtn.is-done .lp-copybtn-label {
+  opacity: 0;
+}
+
 .lp-cli {
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: min(500px, 100%);
-  padding: 6px 6px 6px 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  background: var(--bg-elev);
+  gap: 18px;
+  width: min(680px, 100%);
+  padding: 14px 14px 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-card);
 }
 .lp-cli-code {
   flex: 1;
   min-width: 0;
-  overflow-x: auto;
   color: var(--fg);
+  font-family: "JetBrains Mono", var(--font-mono);
   font-size: 13px;
+  font-weight: 500;
+  line-height: 1.7;
   text-align: left;
-  white-space: nowrap;
-  scrollbar-width: none;
-}
-.lp-cli-code::-webkit-scrollbar {
-  display: none;
 }
 .lp-cli-prompt {
   margin-right: 10px;
   color: var(--accent);
   user-select: none;
-}
-.lp-cli-copy {
-  flex: none;
-  min-width: 86px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--fg-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  transition:
-    color 0.18s ease,
-    border-color 0.18s ease;
-}
-.lp-cli-copy:hover {
-  border-color: var(--border-strong);
-  color: var(--fg);
-}
-.lp-cli-copy.is-copied {
-  border-color: color-mix(in oklch, var(--ok) 45%, transparent);
-  color: var(--ok);
-}
-.lp-fineprint {
-  color: var(--fg-meta);
-  font-size: 12.5px;
 }
 
 /* ------------------------------------------------------------------ alert */
@@ -1234,6 +1342,16 @@ html {
   }
 }
 
+@media (max-width: 600px) {
+  .lp-launch-bar > * {
+    flex: 1 1 100%;
+  }
+  /* Under 16px, iOS zooms the page when the field takes focus. */
+  .lp-handle {
+    font-size: 16px;
+  }
+}
+
 @media (max-width: 480px) {
   .lp-pill-wide {
     display: none;
@@ -1254,18 +1372,24 @@ html {
   .lp-cta-actions .lp-btn {
     width: 100%;
   }
+  .lp-launch-panel {
+    padding: 16px 14px 14px;
+  }
+  .lp-launch-text,
+  .lp-cli-code {
+    font-size: 12px;
+  }
+  .lp-launch-foot,
   .lp-cli {
-    padding-left: 12px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .lp-cli {
+    gap: 14px;
+    padding: 14px;
   }
   .lp-cli-code {
-    font-size: 11.5px;
-  }
-  .lp-cli-prompt {
-    margin-right: 7px;
-  }
-  .lp-cli-copy {
-    min-width: 0;
-    padding: 8px 10px;
+    flex: none;
   }
   .lp-merged-chip {
     padding: 10px 14px;
