@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import packageJson from "../../package.json";
@@ -448,8 +448,21 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
   }
 }
 
-const invokedAsScript = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (invokedAsScript) {
+/** True when this module is the script Node was started with, including through an npm bin symlink. */
+export function isEntryScript(scriptPath: string | undefined, moduleUrl: string): boolean {
+  if (scriptPath === undefined) return false;
+  try {
+    return realpathSync(scriptPath) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryScript(process.argv[1], import.meta.url)) {
+  // `t3-wrapped | head` closes the pipe early; keep going so the files are still written.
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
   void run(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
   });

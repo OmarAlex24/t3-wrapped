@@ -1,9 +1,10 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type { WrappedData } from "../src/contract";
-import { parseCliOptions, run, slugifyHandle, type CliDeps } from "../src/cli";
+import { isEntryScript, parseCliOptions, run, slugifyHandle, type CliDeps } from "../src/cli";
 import { decodeShare } from "../src/core/share";
 import { emptyRawAggregates } from "../src/metrics/raw";
 import { createV2Database, insertProject, insertRun, insertThread, tempDir } from "./helpers/sqlite";
@@ -73,6 +74,19 @@ describe("CLI argument parsing", () => {
     expect((await invoke(["--theme", "purple"])).code).toBe(2);
     expect((await invoke(["--year", "99"])).code).toBe(2);
     expect((await invoke(["--tz", "Not/AZone"])).code).toBe(2);
+  });
+
+  it("recognizes itself as the entry script through an npm bin symlink", () => {
+    const dir = tempDir();
+    const script = join(dir, "cli.js");
+    const link = join(dir, "t3-wrapped");
+    writeFileSync(script, "");
+    symlinkSync(script, link);
+    const moduleUrl = pathToFileURL(script).href;
+    expect(isEntryScript(script, moduleUrl)).toBe(true);
+    expect(isEntryScript(link, moduleUrl)).toBe(true);
+    expect(isEntryScript(join(dir, "other.js"), moduleUrl)).toBe(false);
+    expect(isEntryScript(undefined, moduleUrl)).toBe(false);
   });
 
   it("slugifies local handles within GitHub length limits", () => {
