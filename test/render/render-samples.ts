@@ -13,11 +13,11 @@ mkdirSync(out, { recursive: true });
 for (const [name, data] of Object.entries(SAMPLES)) {
   if (only && !name.includes(only)) continue;
   for (const theme of THEME_IDS) {
-    if (name !== "demo" && name !== "hybrid" && theme !== "neon") continue;
+    if (name !== "demo" && name !== "hybrid" && theme !== "signature") continue;
     for (const format of CARD_FORMATS) {
       const file = `${out}/card-${name}-${theme}-${format}.png`;
       writeFileSync(file, await renderCardPng(data, { theme, format }));
-      if (name === "demo" && theme === "neon") writeFileSync(file.replace(/png$/, "svg"), renderCardSvg(data, { theme, format }));
+      if (name === "demo" && theme === "signature") writeFileSync(file.replace(/png$/, "svg"), renderCardSvg(data, { theme, format }));
       console.log(file);
     }
   }

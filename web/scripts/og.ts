@@ -13,7 +13,7 @@ import demo from "../../fixtures/demo-2026.json" with { type: "json" };
 
 const W = 1200;
 const H = 630;
-const card = renderCardSvg(demo as unknown as WrappedData, { theme: "neon", format: "story" });
+const card = renderCardSvg(demo as unknown as WrappedData, { theme: "signature", format: "story" });
 const cardH = 700;
 const cardW = (cardH * 1080) / 1920;
 const nested = card.replace(
@@ -25,7 +25,7 @@ const COMMAND = "npx github:OmarAlex24/t3-wrapped --open";
 const mono = (x: number, y: number, size: number, fill: string, text: string, weight = 500, spacing = 0) =>
   `<text x="${x}" y="${y}" font-family="JetBrains Mono" font-weight="${weight}" font-size="${size}" letter-spacing="${spacing}" fill="${fill}">${text}</text>`;
 const display = (y: number, text: string) =>
-  `<text x="64" y="${y}" font-family="Unbounded" font-weight="700" font-size="58" letter-spacing="-2.2" fill="#F5F5F5">${text}</text>`;
+  `<text x="64" y="${y}" font-family="Inter Display" font-weight="600" font-size="64" letter-spacing="-2.6" fill="#F5F5F5">${text}</text>`;
 const commandWidth = measureText(COMMAND, "mono500", 21) + 92;
 
 // The site's own look: black, a faint grid, one cobalt accent. The card is the only colour.

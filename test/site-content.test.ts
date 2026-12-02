@@ -49,7 +49,7 @@ describe("the handle typed into the landing page", () => {
     "@@--open --json=1",
   ])("leaves no shell syntax from %j in the command or the prompt", (input) => {
     expect(sanitizeHandle(input)).toMatch(/^[A-Za-z0-9._-]*$/);
-    const safe = /^npx github:OmarAlex24\/t3-wrapped (?:--handle @[A-Za-z0-9._-]{1,39} (?:--avatar github:[A-Za-z0-9-]{1,39} )?)?--open$/;
+    const safe = /^npx github:OmarAlex24\/t3-wrapped (?:--handle[ =][A-Za-z0-9._-]{1,39} (?:--avatar github:[A-Za-z0-9-]{1,39} )?)?--open$/;
     expect(buildCommand(input)).toMatch(safe);
     const prompt = buildPrompt(input);
     const command = prompt.slice("Generate my 2026 T3 Wrapped by running ".length, -" --share-url and show me the PNG card and share link.".length);
@@ -67,10 +67,17 @@ describe("the landing page's command and prompt", () => {
   });
 
   it("carry a typed handle as --handle and --avatar", () => {
-    expect(buildCommand("@OmarAlex24 ")).toBe("npx github:OmarAlex24/t3-wrapped --handle @OmarAlex24 --avatar github:OmarAlex24 --open");
+    expect(buildCommand("@OmarAlex24 ")).toBe("npx github:OmarAlex24/t3-wrapped --handle OmarAlex24 --avatar github:OmarAlex24 --open");
     expect(buildPrompt("OmarAlex24")).toBe(
-      "Generate my 2026 T3 Wrapped by running npx github:OmarAlex24/t3-wrapped --handle @OmarAlex24 --avatar github:OmarAlex24 --open --share-url and show me the PNG card and share link.",
+      "Generate my 2026 T3 Wrapped by running npx github:OmarAlex24/t3-wrapped --handle OmarAlex24 --avatar github:OmarAlex24 --open --share-url and show me the PNG card and share link.",
     );
+  });
+
+  it("never contain an @, which PowerShell reads as splatting", () => {
+    for (const handle of ["@OmarAlex24", "OmarAlex24", "@@a.b", "-rf"]) {
+      expect(buildCommand(handle)).not.toContain("@");
+      expect(buildPrompt(handle)).not.toContain("@");
+    }
   });
 
   it("name the year of the report the page shows", () => {
@@ -78,8 +85,12 @@ describe("the landing page's command and prompt", () => {
   });
 
   it("skip --avatar for a name GitHub cannot have, which the CLI would refuse", async () => {
-    for (const handle of ["omar_alex", "omar.alex", "-omar"]) {
-      expect(buildCommand(handle)).toBe(`npx github:OmarAlex24/t3-wrapped --handle @${handle} --open`);
+    for (const [handle, flag] of [
+      ["omar_alex", "--handle omar_alex"],
+      ["omar.alex", "--handle omar.alex"],
+      ["-omar", "--handle=-omar"],
+    ]) {
+      expect(buildCommand(handle)).toBe(`npx github:OmarAlex24/t3-wrapped ${flag} --open`);
       await expect(loadAvatarBitmap(`github:${handle}`)).rejects.toThrow(/Invalid GitHub username/);
     }
   });

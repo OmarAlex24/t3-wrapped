@@ -1261,9 +1261,9 @@ html {
   .lp-card img {
     width: 270px;
   }
+  /* Wraps on phones: four themes do not fit one row at 390px. */
   .lp-choice:is(fieldset) {
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-    grid-auto-flow: column;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   }
   .lp-choice:is(fieldset) > .lp-eyebrow {
     grid-column: 1 / -1;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
-import { DISCLAIMER, SITE_URL, THEME_IDS, type CardFormat, type ThemeId, type WrappedData } from "../../../src/contract";
+import { DEFAULT_CARD_OPTIONS, DISCLAIMER, SITE_URL, THEME_IDS, type CardFormat, type ThemeId, type WrappedData } from "../../../src/contract";
 import { buildCardModel, getTheme, type Theme } from "../../../src/render/index";
+import { FONT_FACES } from "../../../src/render/text";
 import { cardDataUrl, cardFileName, cardPngBlob, downloadBlob } from "../card-image";
 import { Mark } from "../Mark";
 import { useReducedMotion } from "./hooks";
@@ -23,8 +24,8 @@ export function themeVars(theme: Theme): CSSProperties {
     "--badge": theme.badgeFill,
     "--badge-ink": theme.badgeInk,
     "--accent": theme.powerAccent,
-    "--display": theme.display.startsWith("mono") ? '"JetBrains Mono", ui-monospace, monospace' : '"Unbounded", system-ui, sans-serif',
-    "--display-weight": theme.display.startsWith("mono") ? "800" : "900",
+    "--display": `"${FONT_FACES[theme.display].family}", ${theme.display.startsWith("mono") ? "ui-monospace, monospace" : "system-ui, sans-serif"}`,
+    "--display-weight": String(FONT_FACES[theme.display].weight),
   };
   theme.tiles.forEach((tile, i) => {
     vars[`--t${i}`] = tile.fillTo ? `linear-gradient(135deg, ${tile.fill}, ${tile.fillTo})` : tile.fill;
@@ -49,7 +50,7 @@ interface StoryProps {
   onClose?: () => void;
 }
 
-export function Story({ data, initialTheme = "neon", initialShowCost = true, closeLabel, onClose }: StoryProps) {
+export function Story({ data, initialTheme = DEFAULT_CARD_OPTIONS.theme, initialShowCost = true, closeLabel, onClose }: StoryProps) {
   const slides = useMemo(() => buildSlides(data), [data]);
   const total = slides.length + 1;
   const [index, setIndex] = useState(0);
@@ -211,7 +212,7 @@ export function Story({ data, initialTheme = "neon", initialShowCost = true, clo
             style={slideStyle}
           >
             {slide ? (
-              slide.render({ data, model, showCost, font: theme.numbers })
+              slide.render({ data, model, showCost, theme, font: theme.numbers })
             ) : (
               <Finale
                 data={data}

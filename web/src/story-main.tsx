@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { THEME_IDS, type ThemeId, type WrappedData } from "../../src/contract";
+import { DEFAULT_CARD_OPTIONS, THEME_IDS, type ThemeId, type WrappedData } from "../../src/contract";
 import { STORY_PAYLOAD_ELEMENT_ID } from "../../src/render/story-payload";
 import { loadPageFonts } from "./fonts";
 import { Story } from "./story/Story";
@@ -17,7 +17,7 @@ async function readPayload(): Promise<Payload | null> {
   if (text.startsWith("{")) return JSON.parse(text) as Payload;
   if (import.meta.env.DEV) {
     const demo = await import("../../fixtures/demo-2026.json");
-    return { theme: "neon", data: demo.default as unknown as WrappedData };
+    return { theme: DEFAULT_CARD_OPTIONS.theme, data: demo.default as unknown as WrappedData };
   }
   return null;
 }
@@ -28,7 +28,7 @@ readPayload()
   .then((payload) => {
     if (!payload?.data || typeof payload.data !== "object") throw new Error("missing data");
     const data = payload.data;
-    const theme = payload.theme && THEME_IDS.includes(payload.theme) ? payload.theme : "neon";
+    const theme = payload.theme && THEME_IDS.includes(payload.theme) ? payload.theme : DEFAULT_CARD_OPTIONS.theme;
     document.title = `@${String(data.profile?.handle ?? "")} · ${String(data.period?.label ?? "")} in T3 Code · Wrapped`;
     root.render(
       <StrictMode>

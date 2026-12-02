@@ -20,6 +20,7 @@ FONTS = {
     "display700": "Unbounded-Bold.ttf",
     "mono500": "JetBrainsMono-Medium.ttf",
     "mono800": "JetBrainsMono-ExtraBold.ttf",
+    "sans600": "InterDisplay-SemiBold.ttf",
 }
 
 UNICODES = "U+0020-007E,U+00A0-00FF,U+0131,U+0152-0153,U+0160-0161,U+0178,U+017D-017E,U+02C6,U+02DA,U+02DC,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2039-203A,U+20AC,U+2122,U+2190-2193,U+2212"

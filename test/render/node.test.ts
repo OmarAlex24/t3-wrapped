@@ -45,9 +45,9 @@ describe.skipIf(!existsSync(TEMPLATE))("buildStoryHtml (needs `npm run build:sto
     expect(html.length).toBeLessThan(1_500_000);
   });
 
-  it("falls back to the neon theme for an unknown theme", async () => {
+  it("falls back to the signature theme for an unknown theme", async () => {
     const html = await buildStoryHtml(demo, { theme: "bogus" as never });
-    expect(html).toContain('{"theme":"neon"');
+    expect(html).toContain('{"theme":"signature"');
   });
 });
 

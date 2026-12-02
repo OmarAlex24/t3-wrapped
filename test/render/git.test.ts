@@ -195,6 +195,7 @@ describe("Git values from hostile or partial reports", () => {
   }
 });
 
+// The bento themes end with a one-line strip; the signature dossier puts those stats in its panels.
 describe("metadata strip", () => {
   const rendered = (value: string) => value.replace(/\s+/g, " ");
 
@@ -216,7 +217,7 @@ describe("metadata strip", () => {
       const segments = model(data).metricsSegments;
       const line = rendered(fitSegments(segments, METRICS_SEPARATOR, "mono500", 25, maxWidth));
       expect(measureText(line, "mono500", 25)).toBeLessThanOrEqual(maxWidth);
-      const node = [...buildCardSvg(data, { format: "story" }).matchAll(/<text [^>]*font-size="([\d.]+)"[^>]*>([^<]*)<\/text>/g)].find(
+      const node = [...buildCardSvg(data, { format: "story", theme: "neon" }).matchAll(/<text [^>]*font-size="([\d.]+)"[^>]*>([^<]*)<\/text>/g)].find(
         (m) => m[2]!.replace(/&amp;/g, "&") === line,
       );
       expect(node, line).toBeDefined();
@@ -225,13 +226,13 @@ describe("metadata strip", () => {
   });
 
   it("drops the cache hit from the hybrid strip at 1080px", () => {
-    const svg = buildCardSvg(hybridData(), { format: "story" });
+    const svg = buildCardSvg(hybridData(), { format: "story", theme: "neon" });
     // The renderer collapses whitespace runs, so the separator draws as " · ".
     expect(svg).toContain(">20,079 checkpoints · +142K/-38.1K lines · TypeScript #1<");
     expect(svg).not.toContain("cache hit");
   });
 
   it("skips an overlong language but keeps the segments after it", () => {
-    expect(texts(buildCardSvg(gitHostileData(), { format: "story" }))).toContain("20,079 checkpoints · 89% cache hit · 127K messages");
+    expect(texts(buildCardSvg(gitHostileData(), { format: "story", theme: "neon" }))).toContain("20,079 checkpoints · 89% cache hit · 127K messages");
   });
 });

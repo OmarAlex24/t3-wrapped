@@ -2,6 +2,7 @@ import monoHeavy from "../../assets/fonts/JetBrainsMono-ExtraBold.woff2?inline";
 import monoMedium from "../../assets/fonts/JetBrainsMono-Medium.woff2?inline";
 import displayBlack from "../../assets/fonts/Unbounded-Black.woff2?inline";
 import displayBold from "../../assets/fonts/Unbounded-Bold.woff2?inline";
+import sansSemibold from "../../assets/fonts/InterDisplay-SemiBold.woff2?inline";
 
 /**
  * The bundled faces as data URLs. The card is drawn as an SVG image, which cannot see the page's
@@ -12,6 +13,7 @@ const FACES = [
   { family: "Unbounded", weight: "700", src: displayBold },
   { family: "JetBrains Mono", weight: "500", src: monoMedium },
   { family: "JetBrains Mono", weight: "800", src: monoHeavy },
+  { family: "Inter Display", weight: "600", src: sansSemibold },
 ] as const;
 
 export const CARD_FONT_CSS = FACES.map(

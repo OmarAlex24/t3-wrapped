@@ -10,7 +10,7 @@
 
 export const WRAPPED_SCHEMA_VERSION = 1 as const;
 
-export const THEME_IDS = ["neon", "obsidian", "terminal"] as const;
+export const THEME_IDS = ["signature", "neon", "obsidian", "terminal"] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 
 export const CARD_FORMATS = ["story", "square"] as const;
@@ -292,7 +292,7 @@ export interface CardOptions {
 }
 
 export const DEFAULT_CARD_OPTIONS: CardOptions = {
-  theme: "neon",
+  theme: "signature",
   format: "story",
   showCost: true,
 };

@@ -20,7 +20,8 @@ export function ditherAvatar(rgba: Uint8Array | Uint8ClampedArray, width: number
   return dither(rgba, width, height);
 }
 
-export { avatarDotPaths, resolveAvatar } from "./avatar";
-export { heatmapCells, markSvg, renderCardSvg, type CardSvgExtras } from "./card";
+export { avatarDotPaths, avatarTonePaths, resolveAvatar } from "./avatar";
+export { renderCardSvg, type CardSvgExtras } from "./card";
+export { heatmapCells, markSvg } from "./svg";
 export { buildCardModel, costVisible, type CardModel } from "./model";
-export { THEMES, getTheme, type Theme } from "./themes";
+export { THEMES, getTheme, portraitColors, type Theme } from "./themes";

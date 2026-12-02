@@ -1,7 +1,7 @@
 import { useId, type CSSProperties, type ReactNode } from "react";
 import type { WrappedData } from "../../../src/contract";
 import { formatCompact, formatDayLabel, formatHour, formatInt, formatPercent, formatUsd } from "../../../src/core/format";
-import { avatarDotPaths, resolveAvatar, type CardModel } from "../../../src/render/index";
+import { avatarDotPaths, avatarTonePaths, portraitColors, resolveAvatar, type CardModel, type Theme } from "../../../src/render/index";
 import { gitSummary, num, numbers } from "../../../src/render/model";
 import { measureText, type FontKey } from "../../../src/render/text";
 import { useCountUp } from "./hooks";
@@ -10,6 +10,7 @@ export interface SlideProps {
   data: WrappedData;
   model: CardModel;
   showCost: boolean;
+  theme: Theme;
   /** Face of the display type in the current theme, for measuring. */
   font: FontKey;
 }
@@ -53,10 +54,29 @@ function d(step: number): CSSProperties {
   return { animationDelay: `${step * 90}ms` };
 }
 
-export function Avatar({ data, size = 160 }: { data: WrappedData; size?: number }) {
+export function Avatar({ data, theme, size = 160 }: { data: WrappedData; theme: Theme; size?: number }) {
   const avatar = resolveAvatar(data.profile?.avatar ?? null, String(data.profile?.handle ?? ""));
   const box = 100;
   const clip = useId();
+  if (theme.portrait === "duotone") {
+    const tones = portraitColors(theme);
+    return (
+      <svg className="avatar avatar--duotone" viewBox="0 0 120 120" width={size} height={size} aria-hidden="true">
+        <circle cx="60" cy="60" r="59" className="avatar__ring" />
+        <clipPath id={clip}>
+          <circle cx="60" cy="60" r="54" />
+        </clipPath>
+        <g clipPath={`url(#${clip})`} shapeRendering="crispEdges">
+          <rect x="6" y="6" width="108" height="108" fill={tones[0]} />
+          <g transform="translate(6 6)">
+            {avatarTonePaths(avatar, 108).map((path) => (
+              <path key={path.level} d={path.d} fill={tones[path.level]} />
+            ))}
+          </g>
+        </g>
+      </svg>
+    );
+  }
   return (
     <svg className="avatar" viewBox="0 0 120 120" width={size} height={size} aria-hidden="true">
       <rect width="120" height="120" rx="29" className="avatar__frame" />
@@ -94,7 +114,7 @@ function Bars({ values, highlight, labels }: { values: number[]; highlight: numb
   );
 }
 
-function Intro({ data, model }: SlideProps) {
+function Intro({ data, model, theme }: SlideProps) {
   const allTime = Boolean(data.period?.allTime);
   const place = model.mode === "git" ? "code" : "T3 Code";
   return (
@@ -103,7 +123,7 @@ function Intro({ data, model }: SlideProps) {
         T3-WRAPPED · {model.yearLabel}
       </p>
       <div className="rise pop" style={d(1)}>
-        <Avatar data={data} size={150} />
+        <Avatar data={data} theme={theme} size={150} />
       </div>
       <h1 className="mega intro-title">
         {allTime ? (
@@ -384,7 +404,7 @@ function Models({ data, model, font }: SlideProps) {
   );
 }
 
-/** The neon stacked bar from the card, with a legend that carries the text for screen readers. */
+/** The stacked bar from the card, with a legend that carries the text for screen readers. */
 function StackBar({ slices }: { slices: CardModel["models"] }) {
   return (
     <>

@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Resvg, type ResvgRenderOptions } from "@resvg/resvg-js";
-import { THEME_IDS, type AvatarBitmap, type CardOptions, type ThemeId, type WrappedData } from "../contract";
+import { DEFAULT_CARD_OPTIONS, THEME_IDS, type AvatarBitmap, type CardOptions, type ThemeId, type WrappedData } from "../contract";
 import { ditherAvatar } from "./avatar";
 import { renderCardSvg } from "./card";
 import { STORY_PAYLOAD_PLACEHOLDER, serializeStoryPayload } from "./story-payload";
@@ -15,6 +15,7 @@ export const FONT_FILES = [
   "Unbounded-Bold.ttf",
   "JetBrainsMono-Medium.ttf",
   "JetBrainsMono-ExtraBold.ttf",
+  "InterDisplay-SemiBold.ttf",
 ] as const;
 
 /**
@@ -70,7 +71,7 @@ export async function buildStoryHtml(data: WrappedData, options?: { theme?: Them
   if (index === -1 || template.indexOf(STORY_PAYLOAD_PLACEHOLDER, index + 1) !== -1) {
     throw new Error(`t3-wrapped: ${path} is not a valid story template. Rebuild it with \`npm run build:story\`.`);
   }
-  const theme = options?.theme && THEME_IDS.includes(options.theme) ? options.theme : "neon";
+  const theme = options?.theme && THEME_IDS.includes(options.theme) ? options.theme : DEFAULT_CARD_OPTIONS.theme;
   const payload = serializeStoryPayload({ theme, data });
   // Slicing, not String#replace: a replacement string would expand `$&` patterns found in the data.
   return template.slice(0, index) + payload + template.slice(index + STORY_PAYLOAD_PLACEHOLDER.length);

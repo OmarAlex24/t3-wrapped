@@ -962,6 +962,9 @@ body.standalone #root {
 .swatch--terminal {
   background: #3dff7a;
 }
+.swatch--signature {
+  background: conic-gradient(#5b6cff 0 50%, #38bdf8 0 75%, #34d399 0);
+}
 .finale__foot {
   display: flex;
   justify-content: space-between;
@@ -982,6 +985,56 @@ body.standalone #root {
   line-height: 1.4;
   color: var(--muted);
   text-align: center;
+}
+
+/* ------------------------------------------------------------------ signature theme */
+
+/* Hairline grid and a cobalt sky, matching the card. Static: nothing here repaints. */
+.story.theme-signature {
+  background:
+    radial-gradient(90% 45% at 50% 0%, color-mix(in srgb, var(--frame) 22%, transparent), transparent 70%),
+    linear-gradient(rgb(255 255 255 / 0.035) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(90deg, rgb(255 255 255 / 0.035) 1px, transparent 1px) 0 0 / 48px 48px,
+    var(--bg);
+}
+/* Tile slides keep the dark glass and carry their accent as a top edge and glow, not a fill. */
+.theme-signature .slide--tile {
+  box-shadow:
+    inset 0 1.5px 0 0 color-mix(in srgb, var(--edge) 80%, transparent),
+    inset 0 36cqw 48cqw -36cqw color-mix(in srgb, var(--edge) 20%, transparent);
+}
+.theme-signature .hl--0 {
+  padding: 0;
+  background: linear-gradient(90deg, var(--c0), var(--c1));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.theme-signature .delta--add {
+  color: var(--c4);
+}
+.theme-signature .delta--del {
+  color: #fb7185;
+}
+.theme-signature .btn--primary {
+  background: var(--frame);
+  color: #fff;
+}
+.theme-signature .badge {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--frame) 50%, transparent);
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+.avatar--duotone {
+  overflow: visible;
+  filter: drop-shadow(0 0 5cqw color-mix(in srgb, var(--frame) 50%, transparent));
+}
+.avatar__ring {
+  fill: var(--surface);
+  stroke: var(--frame);
+  stroke-opacity: 0.6;
+  stroke-width: 1.5;
 }
 
 .nav-hint {

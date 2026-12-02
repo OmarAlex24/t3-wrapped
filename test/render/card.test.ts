@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CARD_FORMATS, CARD_SIZES, THEME_IDS, type WrappedData } from "../../src/contract";
 import { buildCardSvg, ditherAvatar, identiconAvatar } from "../../src/render/index";
 import { renderCardPng } from "../../src/render/node";
-import { fitText, measureText, type FontKey } from "../../src/render/text";
+import { FONT_FACES, fitText, measureText, type FontKey } from "../../src/render/text";
 import { SAMPLES, demo, emptyData, gitHugeData, gitOnlyData, gitTinyData, gitTokensData, hostileData, hugeData, hybridData, noCostData, sparseData, v1Data } from "./samples";
 
 function pngSize(bytes: Uint8Array): { width: number; height: number } {
@@ -24,9 +24,9 @@ interface TextNode {
 function textNodes(svg: string): TextNode[] {
   return [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map((m) => {
     const attrs = Object.fromEntries([...(m[1] ?? "").matchAll(/([a-z-]+)="([^"]*)"/g)].map((a) => [a[1], a[2]]));
-    const mono = attrs["font-family"] === "JetBrains Mono";
-    const heavy = Number(attrs["font-weight"]) >= 800;
-    const font: FontKey = mono ? (heavy ? "mono800" : "mono500") : heavy ? "display900" : "display700";
+    const face = Object.entries(FONT_FACES).find(([, f]) => f.family === attrs["font-family"] && String(f.weight) === attrs["font-weight"]);
+    expect(face, attrs["font-family"]).toBeDefined();
+    const font = face![0] as FontKey;
     return {
       text: (m[2] ?? "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&"),
       x: Number(attrs.x),
@@ -166,13 +166,15 @@ describe("text fitting", () => {
   it("keeps every string inside the card's margins for extreme data", () => {
     for (const data of [demo, hugeData(), sparseData(), hostileData(), emptyData(), hybridData(), gitOnlyData(), gitTokensData(), gitHugeData(), gitTinyData()]) {
       for (const format of CARD_FORMATS) {
-        const svg = buildCardSvg(data, { format });
-        const width = CARD_SIZES[format].width;
-        for (const node of textNodes(svg)) {
-          const w = measureText(node.text, node.font, node.size, node.tracking);
-          const left = node.anchor === "end" ? node.x - w : node.anchor === "middle" ? node.x - w / 2 : node.x;
-          expect(left, node.text).toBeGreaterThanOrEqual(48);
-          expect(left + w, node.text).toBeLessThanOrEqual(width - 48);
+        for (const theme of THEME_IDS) {
+          const svg = buildCardSvg(data, { format, theme });
+          const width = CARD_SIZES[format].width;
+          for (const node of textNodes(svg)) {
+            const w = measureText(node.text, node.font, node.size, node.tracking);
+            const left = node.anchor === "end" ? node.x - w : node.anchor === "middle" ? node.x - w / 2 : node.x;
+            expect(left, `${theme}: ${node.text}`).toBeGreaterThanOrEqual(48);
+            expect(left + w, `${theme}: ${node.text}`).toBeLessThanOrEqual(width - 48);
+          }
         }
       }
     }

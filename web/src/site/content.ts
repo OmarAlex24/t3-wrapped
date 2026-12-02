@@ -26,11 +26,16 @@ export function sanitizeHandle(input: string): string {
   return input.replace(/[^A-Za-z0-9._-]/g, "").slice(0, HANDLE_MAX);
 }
 
-/** The flags a handle adds, with a trailing space. Blank leaves the CLI to read the handle from git config. */
+/**
+ * The flags a handle adds, with a trailing space. Blank leaves the CLI to read the handle from git
+ * config. No leading `@`: PowerShell reads `@name` as splatting, and the CLI adds the `@` itself.
+ * A leading `-` needs `=`, or the CLI would read the handle as another flag.
+ */
 export function handleFlags(input: string): string {
   const handle = sanitizeHandle(input);
   if (handle === "") return "";
-  return GITHUB_USERNAME.test(handle) ? `--handle @${handle} --avatar github:${handle} ` : `--handle @${handle} `;
+  const flag = handle.startsWith("-") ? `--handle=${handle}` : `--handle ${handle}`;
+  return GITHUB_USERNAME.test(handle) ? `${flag} --avatar github:${handle} ` : `${flag} `;
 }
 
 /** Not on npm yet, so the GitHub specifier is the command that works today. */

@@ -1,4 +1,5 @@
 import type { ThemeId } from "../contract";
+import { PORTRAIT_LEVELS } from "./avatar";
 import type { FontKey } from "./text";
 
 export interface TileStyle {
@@ -29,6 +30,8 @@ export interface Theme {
   frame: string;
   paper: string;
   inkDot: string;
+  /** Halftone dots, or square cells mapped paper → frame → ink for a crisp duotone portrait. */
+  portrait: "halftone" | "duotone";
   badgeFill: string;
   badgeInk: string;
   badgeFont: FontKey;
@@ -47,6 +50,43 @@ export interface Theme {
   powerAccent: string;
 }
 
+/**
+ * The default: a dark telemetry dossier. Colour is a signal on hairline glass panels, never a fill,
+ * and each tile keeps one accent: cobalt runs, mint streak, amber month, violet swarm, cyan tokens.
+ */
+const signature: Theme = {
+  id: "signature",
+  name: "Signature",
+  bg: "#05060A",
+  texture: "none",
+  textureColor: "#FFFFFF",
+  text: "#F2F4FA",
+  muted: "#8A91A6",
+  surface: "#0B0D14",
+  surfaceBorder: "rgba(255,255,255,0.09)",
+  frame: "#5B6CFF",
+  paper: "#E4E8F2",
+  inkDot: "#0B0F24",
+  portrait: "duotone",
+  badgeFill: "rgba(91,108,255,0.14)",
+  badgeInk: "#C3CAFF",
+  badgeFont: "mono800",
+  cursor: false,
+  tiles: [
+    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(91,108,255,0.32)", peak: "#5B6CFF", border: "#5B6CFF" },
+    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(52,211,153,0.26)", peak: "#34D399", border: "#34D399" },
+    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(251,191,36,0.26)", peak: "#FBBF24", border: "#FBBF24" },
+    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(167,139,250,0.28)", peak: "#A78BFA", border: "#A78BFA" },
+    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(56,189,248,0.26)", peak: "#38BDF8", border: "#38BDF8" },
+  ],
+  series: ["#5B6CFF", "#38BDF8", "#A78BFA", "#FBBF24", "#34D399"],
+  heat: ["#121522", "#1C2563", "#3B50E6", "#38BDF8", "#7CF0C5"],
+  sparkle: "#FFFFFF",
+  display: "sans600",
+  numbers: "sans600",
+  powerAccent: "#34D399",
+};
+
 const neon: Theme = {
   id: "neon",
   name: "Neon",
@@ -60,6 +100,7 @@ const neon: Theme = {
   frame: "#22D353",
   paper: "#F3F0E8",
   inkDot: "#1F3BFF",
+  portrait: "halftone",
   badgeFill: "#FFFFFF",
   badgeInk: "#09090B",
   badgeFont: "display700",
@@ -92,6 +133,7 @@ const obsidian: Theme = {
   frame: "#E9A23B",
   paper: "#ECE8DF",
   inkDot: "#151515",
+  portrait: "halftone",
   badgeFill: "#E9A23B",
   badgeInk: "#0A0A0B",
   badgeFont: "display700",
@@ -124,6 +166,7 @@ const terminal: Theme = {
   frame: "#3DFF7A",
   paper: "#04120A",
   inkDot: "#3DFF7A",
+  portrait: "halftone",
   badgeFill: "#3DFF7A",
   badgeInk: "#030703",
   badgeFont: "mono800",
@@ -143,8 +186,25 @@ const terminal: Theme = {
   powerAccent: "#3DFF7A",
 };
 
-export const THEMES: Record<ThemeId, Theme> = { neon, obsidian, terminal };
+export const THEMES: Record<ThemeId, Theme> = { signature, neon, obsidian, terminal };
 
 export function getTheme(id: ThemeId | undefined): Theme {
-  return (id && THEMES[id]) || neon;
+  return (id && THEMES[id]) || signature;
+}
+
+function mix(a: string, b: string, t: number): string {
+  const pa = Number.parseInt(a.slice(1), 16);
+  const pb = Number.parseInt(b.slice(1), 16);
+  const channel = (shift: number) => Math.round(((pa >> shift) & 255) * (1 - t) + ((pb >> shift) & 255) * t);
+  return `#${((channel(16) << 16) | (channel(8) << 8) | channel(0)).toString(16).padStart(6, "0").toUpperCase()}`;
+}
+
+/** The duotone portrait's colour per band, from paper through the frame colour to ink. */
+export function portraitColors(theme: Theme): string[] {
+  const stops = [theme.paper, mix(theme.paper, theme.frame, 0.55), theme.frame, mix(theme.frame, theme.inkDot, 0.6), theme.inkDot];
+  return Array.from({ length: PORTRAIT_LEVELS }, (_, level) => {
+    const x = (level / (PORTRAIT_LEVELS - 1)) * (stops.length - 1);
+    const i = Math.min(stops.length - 2, Math.floor(x));
+    return mix(stops[i] ?? theme.paper, stops[i + 1] ?? theme.inkDot, x - i);
+  });
 }

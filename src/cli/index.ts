@@ -9,6 +9,7 @@ import packageJson from "../../package.json";
 
 import {
   CARD_FORMATS,
+  DEFAULT_CARD_OPTIONS,
   THEME_IDS,
   type CardFormat,
   type ThemeId,
@@ -98,7 +99,7 @@ export function parseCliOptions(argv: string[], home = process.env.HOME ?? "~"):
         "no-transcripts": { type: "boolean", default: false },
         handle: { type: "string" },
         avatar: { type: "string" },
-        theme: { type: "string", default: "neon" },
+        theme: { type: "string", default: DEFAULT_CARD_OPTIONS.theme },
         format: { type: "string", default: "story" },
         "no-cost": { type: "boolean", default: false },
         private: { type: "boolean", default: false },
@@ -146,7 +147,7 @@ export function parseCliOptions(argv: string[], home = process.env.HOME ?? "~"):
     noTranscripts: values["no-transcripts"] === true,
     handle: asString(values.handle)?.replace(/^@/, "") ?? null,
     avatar: asString(values.avatar) ?? null,
-    theme: oneOf(asString(values.theme) ?? "neon", THEME_IDS, "--theme"),
+    theme: oneOf(asString(values.theme) ?? DEFAULT_CARD_OPTIONS.theme, THEME_IDS, "--theme"),
     format: oneOf(asString(values.format) ?? "story", CARD_FORMATS, "--format"),
     noCost: values["no-cost"] === true,
     privateMode: values.private === true,
@@ -306,9 +307,9 @@ Options:
   --all-authors       Count Git commits from every author
   --no-git            Disable local Git history scanning
   --no-transcripts    Disable provider transcript fallback scanning
-  --handle <@name>    Handle shown on the card (otherwise detected locally)
+  --handle <name>     Handle shown on the card (otherwise detected locally)
   --avatar <source>   Avatar image path or github:<user>
-  --theme <name>      neon, obsidian or terminal (default: neon)
+  --theme <name>      signature, neon, obsidian or terminal (default: signature)
   --format <shape>    story or square (default: story)
   --no-cost           Hide all cost figures
   --private           Redact project and repository names

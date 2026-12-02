@@ -5,7 +5,7 @@
 > An unofficial, community-made Year in Review tool for T3 Code users. Not affiliated with Ping Labs / T3.
 
 <p align="center">
-  <img src="docs/card-neon.png" alt="Example t3-wrapped card: agent runs and commits, streak, best month, subagents, tokens, top models, power level and a year of activity" width="360">
+  <img src="docs/card-signature.png" alt="Example t3-wrapped card in the Signature theme: agent runs with a monthly chart, tokens and cache hit, streak, subagents, peak month, top models and a year of activity" width="360">
 </p>
 
 The card above is generated from built-in demo data (`npx t3-wrapped --demo`).
@@ -47,9 +47,9 @@ Requires Node.js 22.13 or newer.
 | `--all-authors` | Count commits from every author |
 | `--no-git` | Turn off local Git history scanning |
 | `--no-transcripts` | Turn off provider transcript scanning in the no T3 data fallback |
-| `--handle <@name>` | Handle shown on the card. Detected from local git config when omitted |
-| `--avatar <path\|github:user>` | Image to turn into the halftone avatar |
-| `--theme <neon\|obsidian\|terminal>` | Card and story palette. Defaults to `neon` |
+| `--handle <name>` | Handle shown on the card, without the `@`. Detected from local git config when omitted |
+| `--avatar <path\|github:user>` | Image to use for the card's avatar |
+| `--theme <signature\|neon\|obsidian\|terminal>` | Card and story look. Defaults to `signature` |
 | `--format <story\|square>` | Card shape. Defaults to `story` |
 | `--no-cost` | Leave every dollar figure out of the card, story, JSON and share link |
 | `--private` | Replace project names with `Project 1`, `Project 2`, … |
@@ -191,7 +191,7 @@ Layout:
 | `src/scan/` | Read-only SQLite scan and usage-cache parser |
 | `src/metrics/` | Pure report builder, multi-machine merge, demo data |
 | `src/core/` | Formatting, timezone math, model names, power level, share-link codec |
-| `src/render/` | SVG card renderer (runs in Node and the browser), PNG output, avatar halftone |
+| `src/render/` | SVG card renderer (runs in Node and the browser), PNG output, avatar dithering |
 | `src/cli/` | The command-line entry point |
 | `web/` | The website and the story template |
 | `bench/` | Generators for multi-gigabyte synthetic data, and a query benchmark |
@@ -203,6 +203,6 @@ Build the story template (`npm run build:story`, part of `npm run build`) before
 
 MIT licensed; see [LICENSE](LICENSE).
 
-Fonts: [Unbounded](https://github.com/w3f/unbounded) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), both under the SIL Open Font License 1.1 (license texts are in `assets/fonts/`). The website also bundles [Inter](https://github.com/rsms/inter) from `@fontsource-variable/inter`, under the same license.
+Fonts: [Inter Display](https://github.com/rsms/inter), [Unbounded](https://github.com/w3f/unbounded) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), all under the SIL Open Font License 1.1 (license texts are in `assets/fonts/`). The website also bundles [Inter](https://github.com/rsms/inter) from `@fontsource-variable/inter`, under the same license.
 
-The table definitions in `test/fixtures/statev2-schema.sql` are derived from the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) source and are used only to build test databases. The card's layout rhythm is inspired by [git-wrapped.com](https://git-wrapped.com). "T3 Code" is a trademark of its owner; this project uses the name only to describe what the tool summarizes.
+The table definitions in `test/fixtures/statev2-schema.sql` are derived from the MIT-licensed [T3 Code](https://github.com/pingdotgg/t3code) source and are used only to build test databases. The `neon` theme's layout rhythm is inspired by [git-wrapped.com](https://git-wrapped.com). "T3 Code" is a trademark of its owner; this project uses the name only to describe what the tool summarizes.

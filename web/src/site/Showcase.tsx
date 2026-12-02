@@ -1,4 +1,4 @@
-import { THEME_IDS, type ThemeId } from "../../../src/contract";
+import { DEFAULT_CARD_OPTIONS, THEME_IDS, type ThemeId } from "../../../src/contract";
 import { buildCardModel, getTheme } from "../../../src/render/index";
 import { cardDataUrl } from "../card-image";
 import { buildSlides } from "../story/slides";
@@ -11,7 +11,7 @@ export interface Preview {
   hideCost: boolean;
 }
 
-export const DEFAULT_PREVIEW: Preview = { theme: "neon", mode: "hybrid", hideCost: false };
+export const DEFAULT_PREVIEW: Preview = { theme: DEFAULT_CARD_OPTIONS.theme, mode: "hybrid", hideCost: false };
 
 const MODES: { id: PreviewMode; label: string; note: string }[] = [
   { id: "hybrid", label: "T3 + Git", note: "Agent runs and commits" },
@@ -29,7 +29,7 @@ export function previewShowsCost(preview: Preview): boolean {
   return !preview.hideCost && DEMO[preview.mode].cost !== null;
 }
 
-// Each variant embeds its fonts, so a rendered card is ~200 KB of URL. There are at most twelve.
+// Each variant embeds its fonts, so a rendered card is ~200 KB of URL. There are at most sixteen.
 const rendered = new Map<string, string>();
 function cardUrl(preview: Preview): string {
   const showCost = previewShowsCost(preview);
@@ -85,8 +85,8 @@ export function Showcase({ preview, onChange, onPlay }: ShowcaseProps) {
                 <label key={id} className={`lp-option${preview.theme === id ? " is-checked" : ""}`}>
                   <input type="radio" name="lp-theme" checked={preview.theme === id} onChange={() => onChange({ ...preview, theme: id })} />
                   <span className="lp-swatch" aria-hidden="true">
-                    {option.tiles.slice(0, 3).map((tile, index) => (
-                      <i key={index} style={{ background: tile.fill }} />
+                    {option.series.slice(0, 3).map((color) => (
+                      <i key={color} style={{ background: color }} />
                     ))}
                   </span>
                   <span className="lp-option-label">{option.name}</span>

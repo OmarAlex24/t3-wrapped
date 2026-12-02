@@ -8,6 +8,7 @@ export const FONT_FACES: Record<FontKey, { family: string; weight: number }> = {
   display700: { family: "Unbounded", weight: 700 },
   mono500: { family: "JetBrains Mono", weight: 500 },
   mono800: { family: "JetBrains Mono", weight: 800 },
+  sans600: { family: "Inter Display", weight: 600 },
 };
 
 const ELLIPSIS = "…";
