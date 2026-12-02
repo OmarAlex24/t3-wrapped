@@ -32,7 +32,7 @@ npx t3-wrapped --demo --open
 
 Requires Node.js 22.13 or newer.
 
-> The package is not on npm yet. Until it is published, run it from a clone: `npm ci && npm run build && node dist/cli.js`.
+> The package is not on npm yet. Until it is published, run it straight from GitHub by replacing `t3-wrapped` with `github:OmarAlex24/t3-wrapped` in the commands here, for example `npx github:OmarAlex24/t3-wrapped --demo --open`. The first run takes a little longer because it builds from source.
 
 ## Options
 
