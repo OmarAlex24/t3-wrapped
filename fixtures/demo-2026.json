@@ -1122,5 +1122,25 @@
       "date": "2026-01-13",
       "count": 8
     }
+  },
+  "ops": {
+    "agentHours": 1367.8,
+    "avgRunSeconds": 281,
+    "peakParallelAgents": 9,
+    "shellCommands": 64218,
+    "fileEdits": 38476,
+    "toolCalls": 12904,
+    "webSearches": 4812,
+    "plansProposed": 1286,
+    "worktrees": 2104,
+    "worktreeShare": 0.5783,
+    "marathonThreadRuns": 84,
+    "autonomy": {
+      "fullAccess": 2218,
+      "auto": 1092,
+      "approvalRequired": 328,
+      "label": "Hands-Off",
+      "handsOffPct": 91
+    }
   }
 }

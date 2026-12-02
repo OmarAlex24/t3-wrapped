@@ -49,7 +49,7 @@ const demo = DEMO.hybrid;
 const git = demo.git;
 
 const SOURCES = [
-  { name: "statev2.sqlite", role: "Agent runs, threads, subagents, checkpoints and PRs", status: "Read-only" },
+  { name: "statev2.sqlite", role: "Agent runs, hours on the clock, shell commands, worktrees and autonomy", status: "Read-only" },
   { name: "state.sqlite", role: "Turns from before the v2 database, on days without runs", status: "Legacy" },
   { name: "usage-scan-cache", role: "Token totals, cache hits and what they would cost", status: "Deduped" },
   { name: "Local Git repos", role: "Your commits, lines changed and languages", status: "By SHA" },
@@ -241,6 +241,7 @@ export function App() {
                 <div className="lp-merged">
                   <p className="lp-merged-chip">
                     <span>{formatInt(demo.activity.runs)} runs</span>
+                    {demo.ops && demo.ops.agentHours > 0 ? <span>{formatInt(Math.round(demo.ops.agentHours))} agent hours</span> : null}
                     {git ? <span>{formatInt(git.commits)} commits</span> : null}
                     {demo.tokens ? <span>{formatCompact(demo.tokens.total)} tokens</span> : null}
                   </p>

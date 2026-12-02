@@ -28,7 +28,8 @@ const display = (y: number, text: string) =>
   `<text x="64" y="${y}" font-family="Inter Display" font-weight="600" font-size="64" letter-spacing="-2.6" fill="#F5F5F5">${text}</text>`;
 const commandWidth = measureText(COMMAND, "mono500", 21) + 92;
 
-// The site's own look: black, a faint grid, one cobalt accent. The card is the only colour.
+// The site's own look: black, a faint grid, one cobalt accent. The paper card is the only light, so
+// it needs no frame or shadow to stand off the page.
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
 <defs><pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M48 0H0V48" fill="none" stroke="#fff" stroke-opacity="0.035"/></pattern>
 <radialGradient id="fade" cx="0.42" cy="0.4" r="0.75"><stop offset="0.35" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000"/></radialGradient></defs>
@@ -38,7 +39,7 @@ ${mono(64, 196, 15, "#A3A3A3", "UNOFFICIAL · 2026 YEAR IN REVIEW · 100% LOCAL"
 ${display(282, "Your year in")}${display(356, "T3 Code,")}${display(430, "wrapped.")}
 <rect x="64" y="482" width="${commandWidth}" height="58" rx="10" fill="#0A0A0A" stroke="#fff" stroke-opacity="0.14"/>
 ${mono(86, 518, 21, "#6E8BFF", "$", 500)}${mono(114, 518, 21, "#F5F5F5", COMMAND)}
-<g transform="translate(${W - cardW - 72} -34) rotate(4 ${cardW / 2} ${cardH / 2})"><rect x="-1" y="-1" width="${cardW + 2}" height="${cardH + 2}" rx="20" fill="#262626"/>${nested}</g>
+<g transform="translate(${W - cardW - 72} -34) rotate(4 ${cardW / 2} ${cardH / 2})">${nested}</g>
 </svg>`;
 
 const dir = fontDirectory();

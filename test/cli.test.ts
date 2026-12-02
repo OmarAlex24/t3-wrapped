@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type { WrappedData } from "../src/contract";
-import { isEntryScript, parseCliOptions, run, slugifyHandle, type CliDeps } from "../src/cli";
+import { formatTerminalSummary, isEntryScript, parseCliOptions, run, slugifyHandle, type CliDeps } from "../src/cli";
 import { decodeShare } from "../src/core/share";
 import { emptyRawAggregates } from "../src/metrics/raw";
 import { commitFile, initRepo } from "./helpers/git";
@@ -145,6 +145,8 @@ describe("CLI execution", () => {
     expect(stderr).toBe("");
     expect(stdout).toContain("T3 Wrapped 2026 — @octoshipper");
     expect(stdout).toContain("17,540 agent runs");
+    expect(stdout).toContain("Agent ops");
+    expect(stdout).toContain("1,367.8 agent hours");
     const dir = join(deps.cwd!, "out");
     for (const extension of ["json", "png", "html"]) {
       expect(existsSync(join(dir, `t3-wrapped-2026.${extension}`))).toBe(true);
@@ -153,6 +155,24 @@ describe("CLI execution", () => {
     expect(data.profile.handle).toBe("octoshipper");
     expect(data.activity.runs).toBe(17_540);
     expect(data.power.tier).toBe("God Mode");
+  });
+
+  it("omits the terminal Agent ops section when the report has no ops block", () => {
+    const summary = formatTerminalSummary(
+      JSON.parse(readFileSync("fixtures/demo-git-2026.json", "utf8")) as WrappedData,
+      false,
+    );
+    expect(summary).not.toContain("Agent ops");
+  });
+
+  it("leaves uncounted ops figures out of the terminal summary instead of printing zeros", () => {
+    const data = JSON.parse(readFileSync("fixtures/demo-2026.json", "utf8")) as WrappedData;
+    expect(formatTerminalSummary(data, false)).toMatch(/shell commands · .* file edits · .* plans proposed/);
+    Object.assign(data.ops!, { shellCommands: 0, fileEdits: 0, plansProposed: 0, worktrees: 0, worktreeShare: 0 });
+    Object.assign(data.ops!.autonomy, { fullAccess: 0, auto: 0, approvalRequired: 0, label: "Manual Pilot", handsOffPct: 0 });
+    const summary = formatTerminalSummary(data, false);
+    expect(summary).toContain("agent hours");
+    expect(summary).not.toMatch(/shell command|file edit|proposed|worktree|Manual Pilot/);
   });
 
   it("uses all-time file naming", async () => {
@@ -264,9 +284,13 @@ describe("CLI execution", () => {
   it("loads an explicit avatar and validates the handle", async () => {
     let avatarSource = "";
     const { code, deps } = await invoke(["--demo", "--out", "out", "--avatar", "github:octo", "--handle", "@x"], {
-      loadAvatarBitmap: async (source) => {
+      loadAvatar: async (source) => {
         avatarSource = source;
-        return { size: 1, data: "3" };
+        return {
+          bitmap: { size: 1, data: "3" },
+          imageUri: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+          warning: null,
+        };
       },
     });
     expect(code).toBe(0);
@@ -274,6 +298,21 @@ describe("CLI execution", () => {
     const data = JSON.parse(readFileSync(join(deps.cwd!, "out", "t3-wrapped-2026.json"), "utf8")) as WrappedData;
     expect(data.profile.handle).toBe("x");
     expect(data.profile.avatar).toEqual({ size: 1, data: "3" });
+    expect(data.profile.avatarImageUri).toBe("data:image/jpeg;base64,/9j/4AAQSkZJRg==");
+  });
+
+  it("keeps the photo in the JSON file but out of --json stdout and the share link", async () => {
+    const photo = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+    const { code, deps, stdout, stderr } = await invoke(["--demo", "--out", "out", "--avatar", "me.jpg", "--json", "--share-url"], {
+      loadAvatar: async () => ({ bitmap: { size: 1, data: "3" }, imageUri: photo, warning: null }),
+    });
+    expect(code).toBe(0);
+    const file = JSON.parse(readFileSync(join(deps.cwd!, "out", "t3-wrapped-2026.json"), "utf8")) as WrappedData;
+    expect(file.profile.avatarImageUri).toBe(photo);
+    const printed = JSON.parse(stdout) as WrappedData;
+    expect(printed.profile).toEqual({ handle: "octoshipper", avatar: { size: 1, data: "3" } });
+    expect({ ...printed, profile: file.profile }).toEqual(file);
+    expect(stdout + stderr).not.toContain("/9j/");
   });
 });
 

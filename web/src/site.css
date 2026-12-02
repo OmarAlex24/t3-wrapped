@@ -612,8 +612,8 @@ html {
   gap: 30px;
   padding: 30px 28px;
 }
-.lp-rail-end {
-  justify-content: space-between;
+.lp-rail-end .lp-stage-play {
+  margin-top: auto;
 }
 
 .lp-card {
@@ -621,7 +621,6 @@ html {
   place-items: center;
   padding: 40px 56px;
   border-inline: 1px solid var(--border);
-  background: radial-gradient(60% 50% at 50% 46%, rgba(255, 255, 255, 0.055), transparent 100%);
 }
 .lp-card img {
   display: block;
@@ -633,6 +632,11 @@ html {
   box-shadow:
     0 0 0 1px var(--border-strong),
     0 40px 80px -40px #000;
+}
+/* The paper datasheet is its own edge on black: square, unframed, no drop shadow. */
+.lp-card--signature img {
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .lp-choice {
@@ -735,6 +739,11 @@ html {
 .lp-files span {
   color: var(--fg-meta);
   font-size: 12.5px;
+}
+.lp-files--plain strong {
+  color: var(--fg);
+  font-size: 13.5px;
+  font-weight: 500;
 }
 
 .lp-switch {

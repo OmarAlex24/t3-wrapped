@@ -1,8 +1,9 @@
 import { useId, type CSSProperties, type ReactNode } from "react";
 import type { WrappedData } from "../../../src/contract";
 import { formatCompact, formatDayLabel, formatHour, formatInt, formatPercent, formatUsd } from "../../../src/core/format";
-import { avatarDotPaths, avatarTonePaths, portraitColors, resolveAvatar, type CardModel, type Theme } from "../../../src/render/index";
-import { gitSummary, num, numbers } from "../../../src/render/model";
+import { safeAvatarImageUri } from "../../../src/core/avatar-image";
+import { avatarDotPaths, resolveAvatar, type CardModel, type Theme } from "../../../src/render/index";
+import { formatHours, gitSummary, num, numbers, opsSummary } from "../../../src/render/model";
 import { measureText, type FontKey } from "../../../src/render/text";
 import { useCountUp } from "./hooks";
 
@@ -58,22 +59,22 @@ export function Avatar({ data, theme, size = 160 }: { data: WrappedData; theme: 
   const avatar = resolveAvatar(data.profile?.avatar ?? null, String(data.profile?.handle ?? ""));
   const box = 100;
   const clip = useId();
-  if (theme.portrait === "duotone") {
-    const tones = portraitColors(theme);
+  if (theme.portrait === "photo") {
+    // The real photo, never resampled into tones; without one, the same crisp dots the card draws.
+    const photo = safeAvatarImageUri(data.profile?.avatarImageUri);
+    if (photo) return <img className="avatar avatar--photo" src={photo} width={size} height={size} alt="" />;
     return (
-      <svg className="avatar avatar--duotone" viewBox="0 0 120 120" width={size} height={size} aria-hidden="true">
-        <circle cx="60" cy="60" r="59" className="avatar__ring" />
+      <svg className="avatar avatar--photo" viewBox="0 0 120 120" width={size} height={size} aria-hidden="true">
         <clipPath id={clip}>
-          <circle cx="60" cy="60" r="54" />
+          <circle cx="60" cy="60" r="60" />
         </clipPath>
-        <g clipPath={`url(#${clip})`} shapeRendering="crispEdges">
-          <rect x="6" y="6" width="108" height="108" fill={tones[0]} />
-          <g transform="translate(6 6)">
-            {avatarTonePaths(avatar, 108).map((path) => (
-              <path key={path.level} d={path.d} fill={tones[path.level]} />
-            ))}
-          </g>
+        <circle cx="60" cy="60" r="60" className="avatar__paper" />
+        <g clipPath={`url(#${clip})`}>
+          {avatarDotPaths(avatar, 120).map((path) => (
+            <path key={path.tone} d={path.d} className="avatar__ink" />
+          ))}
         </g>
+        <circle cx="60" cy="60" r="59.25" className="avatar__ring" />
       </svg>
     );
   }
@@ -505,6 +506,105 @@ function Shipped({ model, font }: SlideProps) {
   );
 }
 
+/** How the agents were run: time on the clock, the machinery they drove, and how much was hands-off. */
+function Ops({ data, font }: SlideProps) {
+  const ops = opsSummary(data);
+  if (!ops) return null;
+  const hours = ops.agentHours;
+  const weeks = Math.round(hours / 40);
+  const rows = [
+    { label: "Shell commands", value: ops.shellCommands > 0 ? formatCompact(ops.shellCommands) : "", note: ops.fileEdits > 0 ? `${formatCompact(ops.fileEdits)} file edits` : "" },
+    { label: "Peak parallel", value: ops.peakParallelAgents > 1 ? formatInt(ops.peakParallelAgents) : "", note: "agents at once" },
+    {
+      label: "Worktrees",
+      value: ops.worktrees > 0 ? formatInt(ops.worktrees) : "",
+      note: ops.worktreeShare > 0 ? `${formatPercent(ops.worktreeShare)} of threads` : "",
+    },
+    { label: "Marathon thread", value: ops.marathonThreadRuns > 1 ? formatInt(ops.marathonThreadRuns) : "", note: "runs in one thread" },
+  ].filter((row) => row.value);
+  const autonomy = ops.autonomy;
+  const split = autonomy
+    ? [
+        { label: "Full access", value: autonomy.fullAccess, tone: 0 },
+        { label: "Auto", value: autonomy.auto, tone: 2 },
+        { label: "Approval", value: autonomy.approvalRequired, tone: 4 },
+      ]
+    : [];
+  return (
+    <div className="slide__body">
+      <p className="eyebrow rise" style={d(0)}>
+        Under the hood
+      </p>
+      {hours > 0 ? (
+        <>
+          <p className="lede rise" style={d(1)}>
+            Your agents were on the clock for
+          </p>
+          <p className="giant rise" style={{ ...d(2), ...fit(`${formatHours(hours)}h`, font, 26) }}>
+            <CountUp value={hours} format={formatHours} />
+            <span className="giant__unit">h</span>
+          </p>
+          {weeks >= 1 ? (
+            <p className="lede rise" style={d(3)}>
+              About <strong>{formatInt(weeks)}</strong> forty-hour work {weeks === 1 ? "week" : "weeks"}
+              {ops.avgRunSeconds > 0 ? <>, {ops.avgRunSeconds >= 90 ? `${Math.round(ops.avgRunSeconds / 60)} min` : `${Math.round(ops.avgRunSeconds)}s`} a run</> : null}.
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <p className="title title--lg rise" style={d(1)}>
+          How your agents ran.
+        </p>
+      )}
+      <div className="slide__fill" />
+      {rows.length ? (
+        <dl className="ledger">
+          {rows.map((row, i) => (
+            <div className="ledger__row rise" style={d(4 + i)} key={row.label}>
+              <dt>{row.label}</dt>
+              <dd>
+                <strong>{row.value}</strong>
+                {row.note ? <span>{row.note}</span> : null}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {autonomy ? (
+        <div className="autonomy rise" style={d(8)}>
+          <div className="autonomy__head">
+            <span className="fact__label">Autonomy</span>
+            <strong>{autonomy.label}</strong>
+          </div>
+          <div className="stackbar stackbar--autonomy" aria-hidden="true">
+            {split
+              .filter((part) => part.value > 0)
+              .map((part) => (
+                <span className={`stackbar__seg dot--${part.tone}`} style={{ flexGrow: part.value }} key={part.label} />
+              ))}
+          </div>
+          <ul className="legend">
+            {split.map((part) => (
+              <li className="legend__item" key={part.label}>
+                <span className={`dot dot--${part.tone}`} />
+                <span className="legend__name">{part.label}</span>
+                <strong>{formatPercent(part.value / autonomy.total)}</strong>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Ops figures worth a slide: anything but zeros. */
+function hasOps(data: WrappedData): boolean {
+  const ops = opsSummary(data);
+  if (!ops) return false;
+  return ops.agentHours + ops.shellCommands + ops.worktrees + ops.marathonThreadRuns > 0 || ops.peakParallelAgents > 1 || ops.autonomy !== null;
+}
+
 function Power({ data, model, font }: SlideProps) {
   const score = Math.min(100, num(data.power?.score));
   return (
@@ -540,7 +640,7 @@ function Power({ data, model, font }: SlideProps) {
   );
 }
 
-/** Slides 1..8. The finale is rendered by the story itself because it owns the controls. */
+/** Slides 1..9. The finale is rendered by the story itself because it owns the controls. */
 export function buildSlides(data: WrappedData): SlideDef[] {
   const a = data.activity;
   const slides: SlideDef[] = [{ id: "intro", tone: null, render: (p) => <Intro {...p} /> }];
@@ -553,6 +653,7 @@ export function buildSlides(data: WrappedData): SlideDef[] {
   if (num(a?.subagents) + num(a?.checkpoints) + num(a?.pullRequests) > 0) {
     slides.push({ id: "swarm", tone: 3, render: (p) => <Swarm {...p} /> });
   }
+  if (hasOps(data)) slides.push({ id: "ops", tone: null, render: (p) => <Ops {...p} /> });
   if (data.tokens && num(data.tokens.total) > 0) slides.push({ id: "tokens", tone: 4, render: (p) => <Tokens {...p} /> });
   if (Array.isArray(data.models?.byRuns) && data.models.byRuns.some((m) => m && num(m.share) > 0)) {
     slides.push({ id: "models", tone: 2, render: (p) => <Models {...p} /> });

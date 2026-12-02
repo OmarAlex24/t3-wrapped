@@ -90,11 +90,17 @@ interface HeatCell {
   col: number;
   row: number;
   level: number;
+  /** Raw events that day; zero when the report has no counts. */
+  count: number;
 }
 
-/** Weeks as columns, Monday on top. Reports longer than 53 weeks show their final 53 weeks. */
-export function heatmapCells(data: WrappedData): { cells: HeatCell[]; cols: number } {
+/**
+ * Weeks as columns, Monday on top. Reports longer than 53 weeks show their final 53 weeks.
+ * `first` is the UTC midnight of `cells[0]`, so cell `k` is day `first + k`.
+ */
+export function heatmapCells(data: WrappedData): { cells: HeatCell[]; cols: number; first: number } {
   const levels = Array.isArray(data.heatmap?.levels) ? data.heatmap.levels : [];
+  const counts = Array.isArray(data.heatmap?.counts) ? data.heatmap.counts : [];
   const start = parseDate(data.heatmap?.start) ?? parseDate(data.period?.start) ?? Date.UTC(new Date().getUTCFullYear(), 0, 1);
   const maxCols = 53;
   let offset = (new Date(start).getUTCDay() + 6) % 7;
@@ -110,10 +116,10 @@ export function heatmapCells(data: WrappedData): { cells: HeatCell[]; cols: numb
   for (let i = from; i < levels.length; i += 1) {
     const slot = i - from + offset;
     const level = Math.min(4, Math.max(0, Math.round(num(levels[i]))));
-    cells.push({ col: Math.floor(slot / 7), row: slot % 7, level });
+    cells.push({ col: Math.floor(slot / 7), row: slot % 7, level, count: num(counts[i]) });
   }
   const cols = Math.max(1, Math.ceil((levels.length - from + offset) / 7));
-  return { cells, cols };
+  return { cells, cols, first: start + from * 86_400_000 };
 }
 
 function parseDate(value: unknown): number | null {

@@ -52,6 +52,20 @@ CREATE TABLE orchestration_v2_projection_runs (
       payload_json TEXT NOT NULL
     , provider_instance_id TEXT);
 
+CREATE TABLE orchestration_v2_projection_plans (
+      plan_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      run_id TEXT,
+      node_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+
+CREATE INDEX orchestration_v2_projection_plans_thread_idx ON orchestration_v2_projection_plans(thread_id);
+
+CREATE INDEX orchestration_v2_projection_plans_run_idx ON orchestration_v2_projection_plans(run_id);
+
 CREATE TABLE orchestration_v2_projection_subagents (
       subagent_id TEXT PRIMARY KEY,
       thread_id TEXT NOT NULL,
@@ -67,6 +81,22 @@ CREATE TABLE orchestration_v2_projection_subagents (
       updated_at TEXT NOT NULL,
       payload_json TEXT NOT NULL
     , driver TEXT, provider_instance_id TEXT, completion_delivery_state TEXT);
+
+CREATE TABLE orchestration_v2_projection_turn_items (
+      turn_item_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      run_id TEXT,
+      node_id TEXT,
+      provider_thread_id TEXT,
+      provider_turn_id TEXT,
+      parent_item_id TEXT,
+      ordinal INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      inline_work_output INTEGER NOT NULL DEFAULT 0
+    );
 
 CREATE TABLE orchestration_v2_projection_threads (
       thread_id TEXT PRIMARY KEY,
@@ -179,7 +209,8 @@ CREATE INDEX orchestration_v2_projection_checkpoints_thread_idx ON orchestration
 CREATE INDEX orchestration_v2_projection_messages_deferred_command_idx
     ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
     WHERE role = 'user' AND json_valid(payload_json) AND trim(json_extract(payload_json, '$.text'), ' 	
-                 　﻿') GLOB '/*';
+
+                 　﻿') GLOB '/*';
 
 CREATE INDEX orchestration_v2_projection_messages_delegated_task_idx
     ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
@@ -238,6 +269,9 @@ CREATE INDEX orchestration_v2_projection_runs_run_status_idx
 CREATE UNIQUE INDEX orchestration_v2_projection_runs_thread_ordinal_idx ON orchestration_v2_projection_runs(thread_id, ordinal);
 
 CREATE INDEX orchestration_v2_projection_runs_thread_status_idx ON orchestration_v2_projection_runs(thread_id, status);
+
+CREATE INDEX orchestration_v2_projection_turn_items_thread_type_idx
+    ON orchestration_v2_projection_turn_items(thread_id, type, status);
 
 CREATE INDEX orchestration_v2_projection_subagents_child_thread_idx ON orchestration_v2_projection_subagents(child_thread_id);
 

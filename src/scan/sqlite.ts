@@ -3,8 +3,9 @@ import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
+import { clampRunDurationSeconds, peakParallelAgents } from "../core/ops";
 import { isoUtc, slotIndexFromSqlSlot, type ScanWindow } from "../core/time";
-import { addNumber, emptyRawAggregates, zeroTokenTotals, type RawAggregates } from "../metrics/raw";
+import { addNumber, emptyRawAggregates, emptyRawOps, zeroTokenTotals, type RawAggregates } from "../metrics/raw";
 
 const V2_DATABASE = "statev2.sqlite";
 const LEGACY_DATABASE = "state.sqlite";
@@ -224,6 +225,196 @@ function countDistinctPullRequests(db: DatabaseSync, window: ScanWindow): number
     )
     .get(...where.params);
   return Math.round(numberValue(row?.count));
+}
+
+function nullableNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "bigint") {
+    const asNumber = Number(value);
+    return Number.isFinite(asNumber) ? asNumber : null;
+  }
+  return null;
+}
+
+/** Thread scope for tables without timestamps: threads that had at least one run in a bounded window. */
+function runThreadScope(
+  runsTable: string,
+  window: ScanWindow,
+): { sql: string; params: string[] } {
+  if (window.startMs === null) return { sql: "", params: [] };
+  const where = timeWhere("requested_at", window);
+  return {
+    sql: `thread_id IN (
+      SELECT thread_id
+      FROM ${quoteIdentifier(runsTable)}
+      WHERE ${where.sql}
+    )`,
+    params: where.params,
+  };
+}
+
+function queryPlanCoversTable(
+  db: DatabaseSync,
+  sql: string,
+  params: readonly string[],
+  table: string,
+): boolean {
+  const rows = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail?: unknown }[];
+  const escapedTable = table.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const accessPattern = new RegExp(`^(?:SCAN|SEARCH)\\s+${escapedTable}(?:\\s+AS\\s+\\S+)?(?:\\s|$)`, "i");
+  const coveringPattern = /\bUSING\s+COVERING\s+INDEX\s+\S+/i;
+  const automaticPattern = /\bUSING\s+AUTOMATIC\b/i;
+  let touches = false;
+  for (const row of rows) {
+    const detail = stringValue(row.detail).trim();
+    if (detail.toUpperCase().includes("MULTI-INDEX")) return false;
+    if (!accessPattern.test(detail)) continue;
+    touches = true;
+    // An automatic covering index is built by scanning the base table, so it is not a safe cover.
+    if (automaticPattern.test(detail) || !coveringPattern.test(detail)) return false;
+  }
+  return touches;
+}
+
+function scanOpsThreadStats(
+  db: DatabaseSync,
+  threadsTable: string,
+  threadColumns: ReadonlySet<string>,
+  window: ScanWindow,
+  ops: ReturnType<typeof emptyRawOps>,
+): void {
+  if (!hasColumns(threadColumns, ["created_at", "runtime_mode", "payload_json"])) return;
+  const where = timeWhere("created_at", window);
+  const sql = `
+    SELECT
+      COUNT(*) AS threads,
+      COALESCE(SUM(CASE WHEN runtime_mode = 'full-access' THEN 1 ELSE 0 END), 0) AS full_access,
+      COALESCE(SUM(CASE WHEN runtime_mode IN ('auto', 'auto-accept-edits') THEN 1 ELSE 0 END), 0) AS auto,
+      COALESCE(SUM(CASE WHEN runtime_mode = 'approval-required' THEN 1 ELSE 0 END), 0) AS approval_required,
+      COALESCE(SUM(CASE WHEN json_valid(payload_json) THEN
+        CASE
+          WHEN json_type(payload_json, '$.worktreePath') = 'text'
+            AND length(json_extract(payload_json, '$.worktreePath')) > 0
+          THEN 1 ELSE 0
+        END
+        ELSE 0 END), 0) AS worktrees
+    FROM ${quoteIdentifier(threadsTable)}
+    WHERE ${where.sql}
+  `;
+  const row = db.prepare(sql).get(...where.params);
+  ops.worktreeThreads = Math.round(numberValue(row?.threads));
+  ops.worktrees = Math.round(numberValue(row?.worktrees));
+  ops.autonomy.fullAccess = Math.round(numberValue(row?.full_access));
+  ops.autonomy.auto = Math.round(numberValue(row?.auto));
+  ops.autonomy.approvalRequired = Math.round(numberValue(row?.approval_required));
+}
+
+function scanOpsPlans(
+  db: DatabaseSync,
+  runsTable: string,
+  window: ScanWindow,
+  ops: ReturnType<typeof emptyRawOps>,
+): void {
+  const table = "orchestration_v2_projection_plans";
+  const columns = tableColumns(db, table);
+  if (!columns.has("thread_id")) return;
+  const scope = runThreadScope(runsTable, window);
+  const where = scope.sql.length === 0 ? "" : `WHERE ${scope.sql}`;
+  const row = db
+    .prepare(`SELECT COUNT(*) AS count FROM ${quoteIdentifier(table)} ${where}`)
+    .get(...scope.params);
+  ops.plansProposed = Math.round(numberValue(row?.count));
+}
+
+function scanOpsTurnItems(
+  db: DatabaseSync,
+  raw: RawAggregates,
+  runsTable: string,
+  window: ScanWindow,
+  ops: ReturnType<typeof emptyRawOps>,
+): void {
+  const table = "orchestration_v2_projection_turn_items";
+  const columns = tableColumns(db, table);
+  if (!hasColumns(columns, ["thread_id", "type"])) return;
+  const scope = runThreadScope(runsTable, window);
+  const clauses = ["type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search')"];
+  if (scope.sql.length > 0) clauses.push(scope.sql);
+  // COUNT FILTER keeps this O(1) in memory: GROUP BY type would sort every matching index entry.
+  const sql = `
+    SELECT
+      COUNT(*) FILTER (WHERE type = 'command_execution') AS command_execution,
+      COUNT(*) FILTER (WHERE type = 'file_change') AS file_change,
+      COUNT(*) FILTER (WHERE type = 'dynamic_tool') AS dynamic_tool,
+      COUNT(*) FILTER (WHERE type = 'web_search') AS web_search
+    FROM ${quoteIdentifier(table)}
+    WHERE ${clauses.join(" AND ")}
+  `;
+  if (!queryPlanCoversTable(db, sql, scope.params, table)) {
+    raw.warnings.push(
+      `Skipped agent turn-item counts because ${table} cannot be counted through a covering index.`,
+    );
+    return;
+  }
+  const row = db.prepare(sql).get(...scope.params);
+  ops.shellCommands += Math.round(numberValue(row?.command_execution));
+  ops.fileEdits += Math.round(numberValue(row?.file_change));
+  ops.toolCalls += Math.round(numberValue(row?.dynamic_tool));
+  ops.webSearches += Math.round(numberValue(row?.web_search));
+}
+
+/**
+ * Reads v2 run operations in one row-pass over the runs table, then fills the small dependent
+ * counts. No payload column is read here; expensive turn-item payloads are protected by the
+ * covering-index gate in `scanOpsTurnItems`.
+ */
+function scanOps(
+  db: DatabaseSync,
+  raw: RawAggregates,
+  window: ScanWindow,
+  runColumns: ReadonlySet<string>,
+  threadColumns: ReadonlySet<string>,
+): void {
+  const runsTable = "orchestration_v2_projection_runs";
+  const threadsTable = "orchestration_v2_projection_threads";
+  if (!hasColumns(runColumns, ["requested_at", "completed_at", "thread_id"])) return;
+  const where = timeWhere("requested_at", window);
+  const sql = `
+    SELECT
+      unixepoch(requested_at, 'subsec') AS requested_epoch,
+      unixepoch(completed_at, 'subsec') AS completed_epoch,
+      thread_id
+    FROM ${quoteIdentifier(runsTable)}
+    WHERE ${where.sql}
+  `;
+
+  let runCount = 0;
+  let runSeconds = 0;
+  let marathonThreadRuns = 0;
+  const runsByThread = new Map<string, number>();
+  const intervals: { startSeconds: number; durationSeconds: number }[] = [];
+  for (const row of db.prepare(sql).iterate(...where.params)) {
+    const start = nullableNumber(row.requested_epoch);
+    if (start === null) continue;
+    const duration = clampRunDurationSeconds(start, nullableNumber(row.completed_epoch));
+    runCount += 1;
+    runSeconds += duration;
+    intervals.push({ startSeconds: start, durationSeconds: duration });
+    const threadId = stringValue(row.thread_id);
+    const threadRuns = (runsByThread.get(threadId) ?? 0) + 1;
+    runsByThread.set(threadId, threadRuns);
+    if (threadRuns > marathonThreadRuns) marathonThreadRuns = threadRuns;
+  }
+  if (runCount === 0) return;
+
+  const ops = emptyRawOps();
+  ops.runCount = runCount;
+  ops.runSeconds = runSeconds;
+  ops.marathonThreadRuns = marathonThreadRuns;
+  ops.peakParallelAgents = peakParallelAgents(intervals);
+  scanOpsThreadStats(db, threadsTable, threadColumns, window, ops);
+  scanOpsPlans(db, runsTable, window, ops);
+  scanOpsTurnItems(db, raw, runsTable, window, ops);
+  raw.ops = ops;
 }
 
 function scanProviderTurnTokens(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): void {
@@ -490,6 +681,14 @@ function scanV2(
 
   fillProjectTitles(db, raw);
   raw.stateDb = "v2";
+
+  // Last and optional: the report above is complete even when a database cannot answer these.
+  try {
+    scanOps(db, raw, window, runColumns, threadColumns);
+  } catch (error) {
+    raw.ops = null;
+    raw.warnings.push(`Skipped agent ops: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function scanLegacy(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): void {

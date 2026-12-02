@@ -22,7 +22,7 @@ import { repositoryRootForCwd, scanGitRepositories } from "../git";
 import { buildWrapped } from "../metrics/build";
 import { buildDemoRaw } from "../metrics/demo";
 import type { RawAggregates } from "../metrics/raw";
-import { buildStoryHtml, loadAvatarBitmap, renderCardPng } from "../render/node";
+import { buildStoryHtml, loadAvatar, renderCardPng } from "../render/node";
 import { scanDataDirs, scanTranscripts, scanWorkspaceRoots } from "../scan";
 
 class CliError extends Error {
@@ -218,7 +218,7 @@ export interface CliDeps {
   repositoryRootForCwd?: typeof repositoryRootForCwd;
   renderCardPng?: typeof renderCardPng;
   buildStoryHtml?: typeof buildStoryHtml;
-  loadAvatarBitmap?: typeof loadAvatarBitmap;
+  loadAvatar?: typeof loadAvatar;
   detectHandle?: (cwd: string) => string;
   openBrowser?: (path: string) => void;
 }
@@ -270,6 +270,31 @@ export function formatTerminalSummary(data: WrappedData, color: boolean): string
   if (data.projects.length > 0) {
     lines.push(`Top project ${data.projects[0]!.name} (${formatInt(data.projects[0]!.runs)} runs)`);
   }
+  if (data.ops !== undefined) {
+    const autonomyTotal = data.ops.autonomy.fullAccess + data.ops.autonomy.auto + data.ops.autonomy.approvalRequired;
+    const autonomyPct = (count: number) => formatPercent(count / autonomyTotal);
+    const agentHours = data.ops.agentHours.toLocaleString("en-US", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    });
+    lines.push("");
+    lines.push(ansi("Agent ops", "1;36", color));
+    lines.push(
+      `${agentHours} agent hours · peak ${plural(data.ops.peakParallelAgents, "parallel agent")} · marathon thread ${formatInt(data.ops.marathonThreadRuns)} runs`,
+    );
+    // A zero here means "not counted" (an older database, or no threads created in the period), so it is left out.
+    const work = [
+      data.ops.shellCommands > 0 ? plural(data.ops.shellCommands, "shell command") : null,
+      data.ops.fileEdits > 0 ? plural(data.ops.fileEdits, "file edit") : null,
+      data.ops.plansProposed > 0 ? `${plural(data.ops.plansProposed, "plan")} proposed` : null,
+    ].filter((part) => part !== null);
+    if (work.length > 0) lines.push(work.join(" · "));
+    if (autonomyTotal > 0) {
+      lines.push(
+        `${plural(data.ops.worktrees, "worktree")} (${formatPercent(data.ops.worktreeShare)}) · ${data.ops.autonomy.label} — full access ${autonomyPct(data.ops.autonomy.fullAccess)}, auto ${autonomyPct(data.ops.autonomy.auto)}, approval ${autonomyPct(data.ops.autonomy.approvalRequired)}`,
+      );
+    }
+  }
   const streak = data.rhythm.longestStreak;
   const streakText =
     streak.days > 0 && streak.start !== null && streak.end !== null
@@ -308,7 +333,8 @@ Options:
   --no-git            Disable local Git history scanning
   --no-transcripts    Disable provider transcript fallback scanning
   --handle <name>     Handle shown on the card (otherwise detected locally)
-  --avatar <source>   Avatar image path or github:<user>
+  --avatar <source>   Avatar image path or github:<user> (the photo stays local and is
+                      never included in share links or --json output)
   --theme <name>      signature, neon, obsidian or terminal (default: signature)
   --format <shape>    story or square (default: story)
   --no-cost           Hide all cost figures
@@ -378,10 +404,15 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
     }
 
     let avatar = null;
+    let avatarImageUri: string | null = null;
+    const avatarWarnings: string[] = [];
     if (options.avatar !== null) {
-      const loadAvatar = deps.loadAvatarBitmap ?? loadAvatarBitmap;
+      const load = deps.loadAvatar ?? loadAvatar;
       try {
-        avatar = await loadAvatar(options.avatar);
+        const loaded = await load(options.avatar);
+        avatar = loaded.bitmap;
+        avatarImageUri = loaded.imageUri;
+        if (loaded.warning !== null) avatarWarnings.push(loaded.warning);
       } catch (error) {
         throw new CliError(`Could not load avatar: ${errorMessage(error)}`);
       }
@@ -451,7 +482,8 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
           Object.keys(raw.usageSlots).length > 0 ||
           (raw.git?.commits ?? 0) > 0;
         if (!fallbackActivity) {
-          for (const warning of raw.warnings) errLine(`warning: ${warning}`);
+          for (const warning of avatarWarnings) errLine(`warning: ${warning}`);
+    for (const warning of raw.warnings) errLine(`warning: ${warning}`);
           throw new CliError(
             `No T3 Code data found in ${dataDirs.join(", ")} and no Git or transcript activity matched this period. Pass --repos ~/Projects, pass --data-dir <path>, or try --demo.`,
           );
@@ -466,6 +498,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
       nowMs: effectiveNowMs,
       handle,
       avatar,
+      avatarImageUri,
       projectsRedacted: options.privateMode,
       costHidden: options.noCost,
     });
@@ -511,7 +544,11 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
 
     const humanLine = options.json ? errLine : outLine;
     const color = (deps.isTTY ?? process.stdout.isTTY === true) && env.NO_COLOR === undefined;
-    if (options.json) stdout(jsonText);
+    if (options.json) {
+      // The photo stays in the file: on stdout it would be tens of kilobytes of base64 in a pipe, a paste or an agent's context.
+      const { avatarImageUri: _photo, ...profile } = data.profile;
+      stdout(`${JSON.stringify({ ...data, profile }, null, 2)}\n`);
+    }
     else outLine(formatTerminalSummary(data, color));
     humanLine("");
     humanLine(`JSON: ${jsonPath}`);
@@ -521,6 +558,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
       if (options.json) errLine(`Share: ${shareUrl}`);
       else outLine(`Share: ${shareUrl}`);
     }
+    for (const warning of avatarWarnings) errLine(`warning: ${warning}`);
     for (const warning of raw.warnings) errLine(`warning: ${warning}`);
     for (const failure of artifactErrors) errLine(`warning: artifact failed — ${failure}`);
 

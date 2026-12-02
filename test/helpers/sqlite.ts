@@ -47,12 +47,22 @@ export function insertThread(
   threadId: string,
   projectId: string,
   createdAt: string,
+  options: { runtimeMode?: string; worktreePath?: string } = {},
 ): void {
+  const payload = options.worktreePath === undefined ? {} : { worktreePath: options.worktreePath };
   db.prepare(
     `INSERT INTO orchestration_v2_projection_threads
      (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json, provider_instance_id)
-     VALUES (?, ?, ?, 'claudeAgent', 'full-access', 'default', ?, ?, '{}', 'claudeAgent')`,
-  ).run(threadId, projectId, `secret thread title ${threadId}`, createdAt, createdAt);
+     VALUES (?, ?, ?, 'claudeAgent', ?, 'default', ?, ?, ?, 'claudeAgent')`,
+  ).run(
+    threadId,
+    projectId,
+    `secret thread title ${threadId}`,
+    options.runtimeMode ?? "full-access",
+    createdAt,
+    createdAt,
+    JSON.stringify(payload),
+  );
 }
 
 export function insertRun(
@@ -60,22 +70,45 @@ export function insertRun(
   runId: string,
   threadId: string,
   requestedAt: string,
-  options: { provider?: string; instance?: string; model?: string; ordinal?: number } = {},
+  options: { provider?: string; instance?: string; model?: string; ordinal?: number; completedAt?: string | null } = {},
 ): void {
   const payload = JSON.stringify({ modelSelection: { model: options.model ?? "claude-opus-5-5" } });
   db.prepare(
     `INSERT INTO orchestration_v2_projection_runs
-     (run_id, thread_id, ordinal, provider, status, requested_at, payload_json, provider_instance_id)
-     VALUES (?, ?, ?, ?, 'completed', ?, ?, ?)`,
+     (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json, provider_instance_id)
+     VALUES (?, ?, ?, ?, 'completed', ?, ?, ?, ?)`,
   ).run(
     runId,
     threadId,
     options.ordinal ?? 1,
     options.provider ?? "claudeAgent",
     requestedAt,
+    options.completedAt ?? null,
     payload,
     options.instance ?? options.provider ?? "claudeAgent",
   );
+}
+
+export function insertTurnItem(
+  db: DatabaseSync,
+  turnItemId: string,
+  threadId: string,
+  type: string,
+  updatedAt = "2026-01-01T00:00:00.000Z",
+): void {
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_turn_items
+     (turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id, parent_item_id, ordinal, type, status, updated_at, payload_json, inline_work_output)
+     VALUES (?, ?, 'run', 'node', 'provider-thread', 'provider-turn', NULL, 1, ?, 'completed', ?, '{"secret":true}', 0)`,
+  ).run(turnItemId, threadId, type, updatedAt);
+}
+
+export function insertPlan(db: DatabaseSync, planId: string, threadId: string): void {
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_plans
+     (plan_id, thread_id, run_id, node_id, kind, status, payload_json)
+     VALUES (?, ?, 'run', 'node', 'implementation', 'proposed', '{"secret":true}')`,
+  ).run(planId, threadId);
 }
 
 export function insertMessage(

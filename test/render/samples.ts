@@ -1,17 +1,19 @@
-import type { WrappedData, WrappedGit } from "../../src/contract";
+import { crc32, deflateSync } from "node:zlib";
+import type { WrappedData, WrappedGit, WrappedOps } from "../../src/contract";
 import demoJson from "../../fixtures/demo-2026.json" with { type: "json" };
-import { buildWrapped } from "../../src/metrics/build";
+import { buildWrapped, computeHeatmapLevels } from "../../src/metrics/build";
 import { PARTIAL_V2_YEAR, partialV2YearRaw } from "../fixtures/partial-v2-year";
 
 export const demo = demoJson as unknown as WrappedData;
 
 /**
- * The demo as a v1 report (no `git`, no `rhythm.unit`), so the T3-only samples stay stable once the
- * fixture gains Git stats.
+ * The demo as a v1 report (no `git`, no `ops`, no `rhythm.unit`), so the T3-only samples stay
+ * stable as the fixture gains newer blocks.
  */
 export function v1Data(): WrappedData {
   const data = structuredClone(demo);
   delete data.git;
+  delete data.ops;
   delete data.rhythm.unit;
   return data;
 }
@@ -288,7 +290,118 @@ export function partialV2Data(): WrappedData {
   return buildWrapped(partialV2YearRaw(), { year: 2026, allTime: false, timezone: "UTC", nowMs: PARTIAL_V2_YEAR.nowMs, handle: "omaralex24" });
 }
 
+/**
+ * A real PNG as a data URI, drawn here so tests never touch the network: a diagonal gradient that
+ * is easy to recognise in a render.
+ */
+export function pngDataUri(size = 16): string {
+  const chunk = (type: string, body: Buffer) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(body.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type), body])));
+    return Buffer.concat([head, Buffer.from(type), body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  const rows: number[] = [];
+  for (let y = 0; y < size; y += 1) {
+    rows.push(0);
+    for (let x = 0; x < size; x += 1) rows.push(Math.round((x / size) * 255), 64, Math.round((y / size) * 255));
+  }
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(Buffer.from(rows))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+/** The owner's real 2026 figures on the demo's shape: the primary design target. */
+export function omarData(): WrappedData {
+  const data = structuredClone(demo);
+  data.profile = { handle: "OmarAlex24", avatar: demo.profile.avatar };
+  data.period = { ...data.period, end: "2026-12-02" };
+  data.activity = { ...data.activity, runs: 17_678, threads: 3_639, subagents: 5_221, activeDays: 274 };
+  data.rhythm.longestStreak = { days: 129, start: "2026-07-27", end: "2026-12-02" };
+  data.rhythm.currentStreak = 129;
+  const months = [310, 420, 560, 690, 820, 905, 1180, 1960, 2210, 2585, 3640, 2398];
+  data.rhythm.months = months;
+  data.rhythm.bestMonth = { index: 10, name: "November", count: 3_640 };
+  // 274 active days: every day of the Jul 27 – Dec 2 streak, and 145 spread over the months before,
+  // levelled by quartile exactly as the report does.
+  const start = Date.UTC(2026, 0, 1);
+  const streakFrom = (Date.UTC(2026, 6, 27) - start) / 86_400_000;
+  const streakTo = (Date.UTC(2026, 11, 2) - start) / 86_400_000;
+  const counts = Array.from({ length: 365 }, (_, i) => {
+    if (i > streakTo) return 0;
+    const month = new Date(start + i * 86_400_000).getUTCMonth();
+    const wave = 1 + ((i * 37) % 23) / 10;
+    if (i >= streakFrom) return Math.round((months[month]! / 30) * wave * 0.6);
+    return Math.round((months[month]! / 21) * wave * 0.5);
+  });
+  let early = 0;
+  for (let i = 0; i < streakFrom; i += 1) {
+    if (early < 145 && i % 10 < 7 && (i * 13) % 17 !== 0) early += 1;
+    else counts[i] = 0;
+  }
+  data.heatmap = { start: "2026-01-01", counts, levels: computeHeatmapLevels(counts), max: Math.max(...counts) };
+  data.tokens = {
+    total: 244_000_000_000,
+    input: 242_300_000_000,
+    output: 1_700_000_000,
+    uncachedInput: 2_100_000_000,
+    cached: 235_000_000_000,
+    cacheCreation: 5_200_000_000,
+    reasoning: 420_000_000,
+    cacheHitRate: 0.97,
+  };
+  data.cost = { estimatedUsd: 318_400, cacheSavingsUsd: 900_000 };
+  data.power = { tier: "God Mode", badge: "Consistency Engine", score: 96, tagline: "129 days without missing one." };
+  data.models.top = { ...data.models.byRuns[0]!, name: "Opus 5.5" };
+  data.git = {
+    ...data.git!,
+    commits: 30_702,
+    activeRepos: 61,
+    linesAdded: 4_120_000,
+    linesDeleted: 1_630_000,
+    months: months.map((count) => Math.round((count / 17_678) * 30_702)),
+  };
+  data.ops = omarOps();
+  return data;
+}
+
+export function omarOps(): WrappedOps {
+  return {
+    agentHours: 2249,
+    avgRunSeconds: 458,
+    peakParallelAgents: 24,
+    shellCommands: 331_000,
+    fileEdits: 38_300,
+    toolCalls: 96_400,
+    webSearches: 4_180,
+    plansProposed: 696,
+    worktrees: 3454,
+    worktreeShare: 0.949,
+    marathonThreadRuns: 858,
+    autonomy: { fullAccess: 2256, auto: 1383, approvalRequired: 0, label: "Full YOLO", handsOffPct: 100 },
+  };
+}
+
+/** Ops from an old database: run times exist, every turn-item count is zero. */
+export function opsSparseData(): WrappedData {
+  const data = omarData();
+  data.ops = { ...omarOps(), shellCommands: 0, fileEdits: 0, toolCalls: 0, webSearches: 0, plansProposed: 0, worktrees: 0, worktreeShare: 0, marathonThreadRuns: 0 };
+  data.ops.autonomy = { fullAccess: 0, auto: 0, approvalRequired: 0, label: "Manual Pilot", handsOffPct: 0 };
+  return data;
+}
+
 export const SAMPLES: Record<string, WrappedData> = {
+  omar: omarData(),
+  "ops-sparse": opsSparseData(),
   demo,
   "partial-v2": partialV2Data(),
   v1: v1Data(),

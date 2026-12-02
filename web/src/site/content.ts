@@ -59,6 +59,11 @@ export const DEMO_STDOUT = [
   "4.2B tokens · 89% cache hit · est. cost $5.4K (saved $14.2K)",
   "Top model Opus 5.5 (41% of runs) · Top provider Claude (65%)",
   "Top project atlas-api (5,437 runs)",
+  "",
+  "Agent ops",
+  "1,367.8 agent hours · peak 9 parallel agents · marathon thread 84 runs",
+  "64,218 shell commands · 38,476 file edits · 1,286 plans proposed",
+  "2,104 worktrees (58%) · Hands-Off — full access 61%, auto 30%, approval 9%",
   "Longest streak 56 days (Sep 6–Oct 31) · peak hour 10 PM — Night Owl",
   "God Mode · 92/100 · Daily Driver",
 ] as const;

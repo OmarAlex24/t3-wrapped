@@ -7,15 +7,17 @@ import {
   type WrappedData,
   type WrappedGit,
   type WrappedHeatmap,
+  type WrappedOps,
   type WrappedProject,
   type WrappedRhythm,
   type WrappedTokens,
 } from "../contract";
 import { MONTH_NAMES, WEEKDAY_SHORT, formatHour } from "../core/format";
 import { displayModelName, normalizeModelId, normalizeProvider } from "../core/names";
+import { autonomySummary } from "../core/ops";
 import { computePower } from "../core/power";
 import { addDays, daysInYear, todayInZone, zonedPartsForSlot } from "../core/time";
-import type { RawAggregates, RawGit, RawTokenTotals } from "./raw";
+import type { RawAggregates, RawGit, RawOps, RawTokenTotals } from "./raw";
 
 export const GENERATOR_VERSION = "0.1.0";
 
@@ -26,6 +28,7 @@ export interface BuildWrappedOptions {
   nowMs: number;
   handle: string;
   avatar?: AvatarBitmap | null;
+  avatarImageUri?: string | null;
   projectsRedacted?: boolean;
   costHidden?: boolean;
   generatedAt?: string;
@@ -38,6 +41,10 @@ function finiteCount(value: number): number {
 
 function round4(value: number): number {
   return Math.round(value * 10_000) / 10_000;
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
 }
 
 function round2(value: number): number {
@@ -519,6 +526,29 @@ function withMonthlyIntensity(rhythm: WrappedRhythm, sources: MonthSources): Wra
   return { ...rhythm, monthlyIntensity, intensityPeak };
 }
 
+function buildOps(ops: RawOps | null): WrappedOps | null {
+  if (ops === null || ops.runCount <= 0) return null;
+  return {
+    agentHours: round1(ops.runSeconds / 3600),
+    avgRunSeconds: Math.round(ops.runSeconds / ops.runCount),
+    peakParallelAgents: Math.round(ops.peakParallelAgents),
+    shellCommands: Math.round(ops.shellCommands),
+    fileEdits: Math.round(ops.fileEdits),
+    toolCalls: Math.round(ops.toolCalls),
+    webSearches: Math.round(ops.webSearches),
+    plansProposed: Math.round(ops.plansProposed),
+    worktrees: Math.round(ops.worktrees),
+    worktreeShare: ops.worktreeThreads === 0 ? 0 : round4(Math.max(0, Math.min(1, ops.worktrees / ops.worktreeThreads))),
+    marathonThreadRuns: Math.round(ops.marathonThreadRuns),
+    autonomy: {
+      fullAccess: Math.round(ops.autonomy.fullAccess),
+      auto: Math.round(ops.autonomy.auto),
+      approvalRequired: Math.round(ops.autonomy.approvalRequired),
+      ...autonomySummary(ops.autonomy),
+    },
+  };
+}
+
 function minDate(a: LocalDate, b: LocalDate): LocalDate {
   return a < b ? a : b;
 }
@@ -645,6 +675,7 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
   const heatmap = buildHeatmap(agentDays, usageRecordDays, commitDays, heatmapStart, heatmapLength);
   const projectResult = buildProjects(raw, options.projectsRedacted === true);
   const git = buildGit(raw.git, sourceSlots.commits, commitDays, options.projectsRedacted === true);
+  const ops = buildOps(raw.ops);
 
   let tokenSource: WrappedData["sources"]["tokenSource"] = "none";
   let tokens: WrappedTokens | null = null;
@@ -698,6 +729,7 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
     profile: {
       handle: options.handle.replace(/^@/, ""),
       avatar: options.avatar ?? null,
+      ...(options.avatarImageUri ? { avatarImageUri: options.avatarImageUri } : {}),
     },
     privacy: {
       costHidden: options.costHidden === true,
@@ -719,5 +751,6 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
     providers: buildProviders(raw),
     power,
     git,
+    ...(ops === null ? {} : { ops }),
   };
 }

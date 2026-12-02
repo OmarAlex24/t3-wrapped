@@ -48,6 +48,31 @@ export interface RawCounters {
   pullRequests: number;
 }
 
+/**
+ * Mergeable v2 operations totals for one machine. `runCount` and `runSeconds` are raw inputs
+ * to the rounded public `agentHours` and `avgRunSeconds`; peak and marathon values combine by
+ * max because each machine is swept separately.
+ */
+export interface RawOps {
+  runCount: number;
+  runSeconds: number;
+  peakParallelAgents: number;
+  shellCommands: number;
+  fileEdits: number;
+  toolCalls: number;
+  webSearches: number;
+  plansProposed: number;
+  worktrees: number;
+  /** Threads in the worktree-share denominator: v2 threads created in the period on this machine. */
+  worktreeThreads: number;
+  marathonThreadRuns: number;
+  autonomy: {
+    fullAccess: number;
+    auto: number;
+    approvalRequired: number;
+  };
+}
+
 export interface RawAggregates {
   machines: number;
   demo: boolean;
@@ -67,6 +92,8 @@ export interface RawAggregates {
   transcriptTokensRecovered: boolean;
   /** Local Git activity, or null when Git scanning was disabled/failed or found no commits. */
   git: RawGit | null;
+  /** V2 run operations, or null when the period has no v2 runs. */
+  ops: RawOps | null;
   counters: RawCounters;
   /** Project id within one scan to aggregate. Merge prefixes keys with the machine index to avoid collisions. */
   projects: Record<string, RawProjectStats>;
@@ -85,6 +112,23 @@ export function zeroTokenTotals(): RawTokenTotals {
   return { input: 0, output: 0, uncachedInput: 0, cached: 0, cacheCreation: 0, reasoning: 0 };
 }
 
+export function emptyRawOps(): RawOps {
+  return {
+    runCount: 0,
+    runSeconds: 0,
+    peakParallelAgents: 0,
+    shellCommands: 0,
+    fileEdits: 0,
+    toolCalls: 0,
+    webSearches: 0,
+    plansProposed: 0,
+    worktrees: 0,
+    worktreeThreads: 0,
+    marathonThreadRuns: 0,
+    autonomy: { fullAccess: 0, auto: 0, approvalRequired: 0 },
+  };
+}
+
 export function emptyRawAggregates(): RawAggregates {
   return {
     machines: 0,
@@ -96,6 +140,7 @@ export function emptyRawAggregates(): RawAggregates {
     preV2TurnSlots: {},
     transcriptTokensRecovered: false,
     git: null,
+    ops: null,
     counters: {
       runs: 0,
       threads: 0,
@@ -147,6 +192,31 @@ function mergeNumberRecord(target: Record<string, number>, source: Record<string
   for (const [key, value] of Object.entries(source)) addNumber(target, key, value);
 }
 
+function cloneOps(ops: RawOps): RawOps {
+  return { ...ops, autonomy: { ...ops.autonomy } };
+}
+
+function mergeOps(a: RawOps | null, b: RawOps | null): RawOps | null {
+  if (a === null) return b === null ? null : cloneOps(b);
+  const merged = cloneOps(a);
+  if (b === null) return merged;
+  merged.runCount += b.runCount;
+  merged.runSeconds += b.runSeconds;
+  merged.peakParallelAgents = Math.max(merged.peakParallelAgents, b.peakParallelAgents);
+  merged.shellCommands += b.shellCommands;
+  merged.fileEdits += b.fileEdits;
+  merged.toolCalls += b.toolCalls;
+  merged.webSearches += b.webSearches;
+  merged.plansProposed += b.plansProposed;
+  merged.worktrees += b.worktrees;
+  merged.worktreeThreads += b.worktreeThreads;
+  merged.marathonThreadRuns = Math.max(merged.marathonThreadRuns, b.marathonThreadRuns);
+  merged.autonomy.fullAccess += b.autonomy.fullAccess;
+  merged.autonomy.auto += b.autonomy.auto;
+  merged.autonomy.approvalRequired += b.autonomy.approvalRequired;
+  return merged;
+}
+
 function mergeGit(a: RawGit | null, b: RawGit | null): RawGit | null {
   if (a === null) {
     if (b === null) return null;
@@ -189,6 +259,7 @@ export function mergeRaw(parts: readonly RawAggregates[]): RawAggregates {
     mergeNumberRecord(merged.preV2TurnSlots, part.preV2TurnSlots);
     merged.transcriptTokensRecovered ||= part.transcriptTokensRecovered;
     merged.git = mergeGit(merged.git, part.git);
+    merged.ops = mergeOps(merged.ops, part.ops);
     mergeNumberRecord(merged.modelRuns, part.modelRuns);
     mergeNumberRecord(merged.providerRuns, part.providerRuns);
     mergeNumberRecord(merged.usageTokenModels, part.usageTokenModels);

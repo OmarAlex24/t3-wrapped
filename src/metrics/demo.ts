@@ -1,6 +1,6 @@
 import { dateForYearDay, slotIndexForMs, zonedTimeToUtcMs } from "../core/time";
 import { DEMO_2026_DAY_COUNTS, DEMO_HOUR_TARGETS } from "./demo-data";
-import { addNumber, emptyRawAggregates, type RawAggregates } from "./raw";
+import { addNumber, emptyRawAggregates, emptyRawOps, type RawAggregates } from "./raw";
 
 function mulberry32(seed: number): () => number {
   let state = seed >>> 0;
@@ -254,6 +254,21 @@ export function buildDemoRaw(year: number, timezone = "America/Los_Angeles"): Ra
     reasoning: 9_300_000,
   };
   raw.cost = { estimatedUsd: 5412.37, cacheSavingsUsd: 14_236.81, priced: true };
+  raw.ops = {
+    ...emptyRawOps(),
+    runCount: 17_540,
+    runSeconds: 4_924_080,
+    peakParallelAgents: 9,
+    shellCommands: 64_218,
+    fileEdits: 38_476,
+    toolCalls: 12_904,
+    webSearches: 4812,
+    plansProposed: 1286,
+    worktrees: 2104,
+    worktreeThreads: 3638,
+    marathonThreadRuns: 84,
+    autonomy: { fullAccess: 2218, auto: 1092, approvalRequired: 328 },
+  };
   addDemoProjects(raw);
   addDemoModelsAndProviders(raw);
   addDemoActivitySlots(raw, year, timezone);

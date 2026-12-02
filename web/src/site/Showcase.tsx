@@ -1,5 +1,5 @@
 import { DEFAULT_CARD_OPTIONS, THEME_IDS, type ThemeId } from "../../../src/contract";
-import { buildCardModel, getTheme } from "../../../src/render/index";
+import { buildCardModel, getTheme, type Theme } from "../../../src/render/index";
 import { cardDataUrl } from "../card-image";
 import { buildSlides } from "../story/slides";
 import { DEMO, type PreviewMode } from "./content";
@@ -16,6 +16,12 @@ export const DEFAULT_PREVIEW: Preview = { theme: DEFAULT_CARD_OPTIONS.theme, mod
 const MODES: { id: PreviewMode; label: string; note: string }[] = [
   { id: "hybrid", label: "T3 + Git", note: "Agent runs and commits" },
   { id: "git", label: "Git only", note: "After a wiped database" },
+];
+
+const ON_CARD = [
+  { name: "Runs, threads and commits", what: "With the year charted month by month" },
+  { name: "Agent hours and shell commands", what: "How long and how hard your agents worked" },
+  { name: "Autonomy and worktrees", what: "How much ran without waiting for approval" },
 ];
 
 const FILES = [
@@ -45,8 +51,13 @@ function cardUrl(preview: Preview): string {
 function cardAlt(preview: Preview): string {
   const data = DEMO[preview.mode];
   const model = buildCardModel(data, { showCost: previewShowsCost(preview) });
-  const tiles = [model.runs, model.orange, model.cobalt].map((tile) => `${tile.value} ${tile.label.toLowerCase()}`);
-  return `Sample t3-wrapped card for @${model.handle} in the ${getTheme(preview.theme).name} theme: ${tiles.join(", ")}, a ${model.streak.value}-day streak, best month ${model.bestMonth.value}, ${model.tier}.`;
+  const figures = [model.runs, ...model.specs.slice(0, 4)].map((cell) => `${cell.value}${"unit" in cell && cell.unit ? cell.unit : ""} ${cell.label.toLowerCase()}`);
+  return `Sample t3-wrapped card for @${model.handle} in the ${getTheme(preview.theme).name} theme: ${figures.join(", ")}, best month ${model.bestMonth.value}, ${model.tier}.`;
+}
+
+/** Three chips that tell the themes apart on a black page. Signature's ink would vanish there. */
+function swatch(theme: Theme): string[] {
+  return theme.id === "signature" ? [theme.bg, theme.powerAccent, theme.muted] : theme.series.slice(0, 3);
 }
 
 export function storyLength(mode: PreviewMode): number {
@@ -85,7 +96,7 @@ export function Showcase({ preview, onChange, onPlay }: ShowcaseProps) {
                 <label key={id} className={`lp-option${preview.theme === id ? " is-checked" : ""}`}>
                   <input type="radio" name="lp-theme" checked={preview.theme === id} onChange={() => onChange({ ...preview, theme: id })} />
                   <span className="lp-swatch" aria-hidden="true">
-                    {option.series.slice(0, 3).map((color) => (
+                    {swatch(option).map((color) => (
                       <i key={color} style={{ background: color }} />
                     ))}
                   </span>
@@ -127,11 +138,23 @@ export function Showcase({ preview, onChange, onPlay }: ShowcaseProps) {
           </div>
         </div>
 
-        <figure className="lp-card">
+        <figure className={`lp-card lp-card--${preview.theme}`}>
           <img src={cardUrl(preview)} alt={cardAlt(preview)} width={1080} height={1920} decoding="sync" />
         </figure>
 
         <div className="lp-rail lp-rail-end">
+          <div className="lp-choice">
+            <p className="lp-eyebrow">On the card</p>
+            <ul className="lp-files lp-files--plain">
+              {ON_CARD.map((item) => (
+                <li key={item.name}>
+                  <strong>{item.name}</strong>
+                  <span>{item.what}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
           <div className="lp-choice">
             <p className="lp-eyebrow">One run writes</p>
             <ul className="lp-files">

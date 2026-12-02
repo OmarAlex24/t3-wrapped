@@ -1,4 +1,4 @@
-import { mkdirSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -65,7 +65,7 @@ describe("pre-v2 message scanning", () => {
     db.close();
 
     const result = await scanWorkspaceRoots([dir]);
-    expect(result.roots).toEqual([existing]);
+    expect(result.roots).toEqual([realpathSync(existing)]);
     expect(result.warnings).toEqual([]);
   });
 });

@@ -35,6 +35,11 @@ export interface AvatarBitmap {
   data: string;
 }
 
+/** Side length, in pixels, of the square photo behind `profile.avatarImageUri`. */
+export const AVATAR_IMAGE_SIZE = 256;
+/** Longest accepted `profile.avatarImageUri`: about 100 KB of image bytes once base64-encoded. */
+export const AVATAR_IMAGE_URI_MAX_LENGTH = 140_000;
+
 export interface WrappedPeriod {
   /** True for `--all-time`. */
   allTime: boolean;
@@ -232,6 +237,48 @@ export interface WrappedGit {
   busiestDay: { date: LocalDate; count: number } | null;
 }
 
+export interface WrappedAutonomy {
+  /** Threads created in the period by runtime mode. Unknown modes are counted in none of these. */
+  fullAccess: number;
+  /** `auto` and `auto-accept-edits`. */
+  auto: number;
+  approvalRequired: number;
+  /** `"Full YOLO"`, `"Hands-Off"`, `"Trust, But Verify"` or `"Manual Pilot"`. */
+  label: string;
+  /** Share of threads that never wait for approval (`fullAccess + auto`), 0 to 100, whole number. */
+  handsOffPct: number;
+}
+
+/**
+ * How the agents were run, read from the T3 Code v2 state database only. The whole block is absent
+ * without v2 activity in the period (Git-only, legacy-only and transcript-recovered reports), and in
+ * reports made before it existed. Every surface must render cleanly without it.
+ */
+export interface WrappedOps {
+  /** Run wall time in hours, one decimal. Each run counts for 1 second to 1 hour, so a run that was left open never adds days. */
+  agentHours: number;
+  /** Mean of the same clamped run durations, in whole seconds. */
+  avgRunSeconds: number;
+  /** Most runs in flight at the same moment, using the same clamped durations. On one machine. */
+  peakParallelAgents: number;
+  /** `command_execution` turn items. */
+  shellCommands: number;
+  /** `file_change` turn items. */
+  fileEdits: number;
+  /** `dynamic_tool` turn items. */
+  toolCalls: number;
+  /** `web_search` turn items. */
+  webSearches: number;
+  plansProposed: number;
+  /** Threads that ran in their own Git worktree. */
+  worktrees: number;
+  /** `worktrees` over the threads counted for it, 0 to 1. */
+  worktreeShare: number;
+  /** Most runs in any single thread. */
+  marathonThreadRuns: number;
+  autonomy: WrappedAutonomy;
+}
+
 export interface WrappedSources {
   /** Number of data directories merged. Zero for demo data. */
   machines: number;
@@ -254,6 +301,13 @@ export interface WrappedData {
     handle: string;
     /** Null means: draw the deterministic pixel avatar derived from `handle`. */
     avatar: AvatarBitmap | null;
+    /**
+     * The real photo as a `data:image/jpeg;base64,` or `data:image/png;base64,` URI, a square of
+     * `AVATAR_IMAGE_SIZE` pixels. Lives in the JSON file and the standalone HTML story only: share
+     * links never carry it and fall back to `avatar`. Untrusted on the way in, so every reader goes
+     * through `safeAvatarImageUri` before it reaches markup.
+     */
+    avatarImageUri?: string;
   };
   privacy: {
     /** `--no-cost`: `cost` is null and no USD figure may appear anywhere. */
@@ -281,6 +335,8 @@ export interface WrappedData {
    * found no commits. Every surface must treat a missing value the same as null.
    */
   git?: WrappedGit | null;
+  /** See `WrappedOps`. Absent means: show no agent-ops figures, never zeros. */
+  ops?: WrappedOps;
 }
 
 /** Options every card renderer accepts. */

@@ -60,6 +60,49 @@ export interface GitSummary {
   topRepo: { name: string; commits: number } | null;
 }
 
+/** How threads were run, as whole-thread counts. Null without a single counted thread. */
+export interface AutonomySplit {
+  label: string;
+  fullAccess: number;
+  auto: number;
+  approvalRequired: number;
+  total: number;
+}
+
+/** `data.ops` cleaned of hostile or partial values. Null when the report has none. */
+export interface OpsSummary {
+  agentHours: number;
+  avgRunSeconds: number;
+  peakParallelAgents: number;
+  shellCommands: number;
+  fileEdits: number;
+  toolCalls: number;
+  webSearches: number;
+  plansProposed: number;
+  worktrees: number;
+  /** 0..1 */
+  worktreeShare: number;
+  marathonThreadRuns: number;
+  autonomy: AutonomySplit | null;
+}
+
+/** One cell of the signature card's six-cell spec grid. */
+export interface SpecCell {
+  /** Stable id, never shown. */
+  key: string;
+  label: string;
+  value: string;
+  /** A small unit set after the value, e.g. `h`. */
+  unit?: string;
+  /** Detail segments, highest priority first: layouts drop from the end instead of shrinking. */
+  sub: string[];
+}
+
+export interface LedgerRow {
+  label: string;
+  value: string;
+}
+
 /** Everything the card shows, derived once and free of layout. Shared by the card and the story. */
 export interface CardModel {
   mode: CardMode;
@@ -91,6 +134,11 @@ export interface CardModel {
   metrics: string;
   activeDaysLabel: string;
   costVisible: boolean;
+  ops: OpsSummary | null;
+  /** Up to three rows beside the headline number, never repeating it. */
+  ledger: LedgerRow[];
+  /** Always exactly six, with figures that exist ahead of zeros. Never repeats the ledger. */
+  specs: SpecCell[];
 }
 
 export const METRICS_SEPARATOR = "  ·  ";
@@ -154,6 +202,36 @@ export function gitSummary(data: WrappedData): GitSummary | null {
     months: numbers(git.months, 12),
     topRepo: repo ? { name: text(repo.name, "Repo"), commits: num(repo.commits) } : null,
   };
+}
+
+/** Cleans `data.ops`. Absent, null or non-object means the report has no agent-ops figures. */
+export function opsSummary(data: WrappedData): OpsSummary | null {
+  const ops = data.ops;
+  if (!ops || typeof ops !== "object") return null;
+  const a = ops.autonomy;
+  const fullAccess = num(a?.fullAccess);
+  const auto = num(a?.auto);
+  const approvalRequired = num(a?.approvalRequired);
+  const total = fullAccess + auto + approvalRequired;
+  return {
+    agentHours: num(ops.agentHours),
+    avgRunSeconds: num(ops.avgRunSeconds),
+    peakParallelAgents: Math.round(num(ops.peakParallelAgents)),
+    shellCommands: num(ops.shellCommands),
+    fileEdits: num(ops.fileEdits),
+    toolCalls: num(ops.toolCalls),
+    webSearches: num(ops.webSearches),
+    plansProposed: num(ops.plansProposed),
+    worktrees: num(ops.worktrees),
+    worktreeShare: Math.min(1, num(ops.worktreeShare)),
+    marathonThreadRuns: num(ops.marathonThreadRuns),
+    autonomy: total > 0 ? { label: text(a?.label, "Autonomy"), fullAccess, auto, approvalRequired, total } : null,
+  };
+}
+
+/** `2,249`, or one decimal under ten hours so a short year never reads as zero. */
+export function formatHours(hours: number): string {
+  return hours < 10 ? String(Math.round(hours * 10) / 10) : formatInt(Math.round(hours));
 }
 
 export function cardMode(data: WrappedData): CardMode {
@@ -351,6 +429,21 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
         sub: git ? `${plural(threads, "thread", "threads")} · ${plural(git.commits, "commit", "commits")}` : plural(threads, "thread", "threads"),
       };
 
+  const ops = opsSummary(data);
+  const ledger = ledgerRows(data, mode, git, ops);
+  const specs = specCells({
+    data,
+    mode,
+    git,
+    ops,
+    showCost,
+    unit,
+    stack,
+    bestMonth: { value: bestMonthName ?? DASH, sub: bestMonthSub },
+    streak: { days: streakDays, range: streakRange(rhythm.longestStreak, streakDays) },
+    used: new Set([...ledger.map((row) => row.key), ...(gitMode ? ["commits"] : [])]),
+  });
+
   return {
     mode,
     periodLabel: label,
@@ -386,5 +479,246 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
     metrics: strip.join(METRICS_SEPARATOR),
     activeDaysLabel: plural(activeDays, "active day", "active days"),
     costVisible: showCost,
+    ops,
+    ledger: ledger.map(({ label, value }) => ({ label, value })),
+    specs,
   };
+}
+
+function ledgerRows(data: WrappedData, mode: CardMode, git: GitSummary | null, ops: OpsSummary | null): (LedgerRow & { key: string })[] {
+  const a = data.activity;
+  const activeDays = num(a?.activeDays);
+  const rows: [key: string, label: string, value: number][] =
+    mode === "git" && git
+      ? [
+          ["repos", "REPOS", git.activeRepos],
+          ["activeDays", "ACTIVE DAYS", activeDays],
+          ["perDay", "PER DAY", activeDays > 0 ? git.commits / activeDays : 0],
+        ]
+      : [
+          ["threads", "THREADS", num(a?.threads)],
+          ["commits", "COMMITS", git?.commits ?? 0],
+          ["worktrees", "WORKTREES", ops?.worktrees ?? 0],
+          ["activeDays", "ACTIVE DAYS", activeDays],
+          ["projects", "PROJECTS", num(a?.activeProjects)],
+        ];
+  return rows
+    .filter(([, , value]) => value > 0)
+    .slice(0, 3)
+    .map(([key, label, value]) => ({ key, label, value: key === "perDay" ? value.toFixed(1) : formatInt(value) }));
+}
+
+const WEEKDAY_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
+
+interface SpecInput {
+  data: WrappedData;
+  mode: CardMode;
+  git: GitSummary | null;
+  ops: OpsSummary | null;
+  showCost: boolean;
+  unit: UnitWords | null;
+  stack: StackBar;
+  bestMonth: { value: string; sub: string };
+  streak: { days: number; range: string | undefined };
+  /** Keys the ledger or the headline already show. */
+  used: Set<string>;
+}
+
+function share(part: number, whole: number): string {
+  return formatPercent(whole > 0 ? part / whole : 0);
+}
+
+/**
+ * The six spec cells: agent ops first, then whatever this report really has, so no cell is ever
+ * blank and no zero is printed as an achievement. Zeros appear only when nothing else exists.
+ */
+function specCells(input: SpecInput): SpecCell[] {
+  const { data, git, ops, showCost, unit, used } = input;
+  const a = data.activity;
+  const rhythm = data.rhythm;
+  const gitMode = input.mode === "git" && git !== null;
+  const activeDays = num(a?.activeDays);
+  const threads = num(a?.threads);
+  const runs = num(a?.runs);
+  const subagents = num(a?.subagents);
+  const checkpoints = num(a?.checkpoints);
+  const prs = num(a?.pullRequests);
+  const projects = num(a?.activeProjects);
+  const tokens = data.tokens;
+  const input_ = num(tokens?.input);
+  const output = num(tokens?.output);
+  const savings = num(data.cost?.cacheSavingsUsd);
+  const spend = num(data.cost?.estimatedUsd);
+  const keep = (...parts: (string | false | null | undefined)[]) => parts.filter((part): part is string => Boolean(part));
+  const cells: { cell: SpecCell; has: boolean }[] = [];
+  const add = (has: boolean, cell: SpecCell) => cells.push({ has, cell });
+
+  const hours = ops?.agentHours ?? 0;
+  const weeks = Math.round(hours / 40);
+  const avg = ops?.avgRunSeconds ?? 0;
+  add(hours > 0, {
+    key: "agentTime",
+    label: "AGENT TIME",
+    value: formatHours(hours),
+    unit: "h",
+    sub: keep(
+      weeks >= 1 && `~${formatInt(weeks)} work ${weeks === 1 ? "week" : "weeks"}`,
+      (ops?.peakParallelAgents ?? 0) > 1 && `${formatInt(ops?.peakParallelAgents ?? 0)}× parallel`,
+      avg > 0 && `${avg >= 90 ? `${Math.round(avg / 60)} min` : `${Math.round(avg)}s`} avg run`,
+    ),
+  });
+  add((ops?.shellCommands ?? 0) > 0, {
+    key: "shell",
+    label: "SHELL COMMANDS",
+    value: formatCompact(ops?.shellCommands ?? 0),
+    sub: keep(
+      (ops?.fileEdits ?? 0) > 0 && `${formatCompact(ops?.fileEdits ?? 0)} edits`,
+      (ops?.plansProposed ?? 0) > 0 && plural(ops?.plansProposed ?? 0, "plan", "plans"),
+      (ops?.toolCalls ?? 0) > 0 && `${formatCompact(ops?.toolCalls ?? 0)} tool calls`,
+    ),
+  });
+  add(num(tokens?.total) > 0, {
+    key: "tokens",
+    label: "TOKENS",
+    value: formatCompact(num(tokens?.total)),
+    sub: showCost
+      ? keep(savings > 0 ? `${formatUsd(savings)} saved` : spend > 0 && `${formatUsd(spend)} value`, input_ > 0 && `${formatPercent(Math.min(1, num(tokens?.cacheHitRate)))} cache`)
+      : keep(input_ > 0 && `${formatPercent(Math.min(1, num(tokens?.cacheHitRate)))} cache hit`, output > 0 && `${formatCompact(output)} out`),
+  });
+  add(input.streak.days > 0, {
+    key: "streak",
+    label: "STREAK",
+    value: formatInt(input.streak.days),
+    unit: "d",
+    sub: keep(input.streak.range, activeDays > 0 && plural(activeDays, "active day", "active days")),
+  });
+  const autonomy = ops?.autonomy;
+  if (autonomy) {
+    add(true, {
+      key: "autonomy",
+      label: "AUTONOMY",
+      value: autonomy.label.toUpperCase(),
+      sub: [
+        autonomy.fullAccess > 0 ? `${share(autonomy.fullAccess, autonomy.total)} full-access` : `${share(autonomy.auto, autonomy.total)} auto`,
+        `${share(autonomy.approvalRequired, autonomy.total)} approvals`,
+      ],
+    });
+  }
+  const marathon = ops?.marathonThreadRuns ?? 0;
+  add(subagents > 0, {
+    key: "subagents",
+    label: "ORCHESTRATION",
+    value: formatInt(subagents),
+    sub: ops
+      ? keep(subagents === 1 ? "subagent" : "subagents", marathon > 1 && `${formatInt(marathon)}-run marathon`)
+      : keep(subagents === 1 ? "subagent spawned" : "subagents spawned", checkpoints > 0 && plural(checkpoints, "checkpoint", "checkpoints")),
+  });
+
+  // Fallbacks, in the order the brief for each mode reads best.
+  const lines = git ? git.linesAdded + git.linesDeleted : 0;
+  add(git !== null, {
+    key: "commits",
+    label: "COMMITS",
+    value: formatInt(git?.commits ?? 0),
+    sub: keep((git?.activeRepos ?? 0) > 0 && plural(git?.activeRepos ?? 0, "repo", "repos"), linesLabel(git)),
+  });
+  add(lines > 0, {
+    key: "lines",
+    label: "LINES CHANGED",
+    value: (git?.linesAdded ?? 0) > 0 ? `+${formatCompact(git?.linesAdded ?? 0)}` : `-${formatCompact(git?.linesDeleted ?? 0)}`,
+    sub: keep(
+      (git?.linesAdded ?? 0) > 0 && (git?.linesDeleted ?? 0) > 0
+        ? `-${formatCompact(git?.linesDeleted ?? 0)} removed`
+        : (git?.linesAdded ?? 0) > 0
+          ? (git?.linesAdded === 1 ? "line added" : "lines added")
+          : git?.linesDeleted === 1 ? "line removed" : "lines removed",
+    ),
+  });
+  add(input.bestMonth.value !== DASH, { key: "bestMonth", label: "BEST MONTH", value: input.bestMonth.value, sub: [input.bestMonth.sub] });
+  const weekdays = gitMode ? numbers(data.git?.weekdays, 7) : numbers(rhythm?.weekdays, 7);
+  const peakDay = argmax(weekdays);
+  const dayUnit = gitMode ? COMMITS : unit;
+  add(peakDay >= 0, {
+    key: "bestDay",
+    label: "BEST DAY",
+    value: WEEKDAY_LONG[peakDay] ?? DASH,
+    sub: [dayUnit ? count(weekdays[peakDay] ?? 0, dayUnit) : "most active"],
+  });
+  add((git?.activeRepos ?? 0) > 0, {
+    key: "repos",
+    label: "ACTIVE REPOS",
+    value: formatInt(git?.activeRepos ?? 0),
+    sub: keep(git?.topRepo && `top: ${git.topRepo.name}`),
+  });
+  const language = git?.languages[0];
+  add(Boolean(language) && input.stack.label !== "TOP LANGUAGES", {
+    key: "language",
+    label: "TOP LANGUAGE",
+    value: language?.name ?? DASH,
+    sub: keep(language && `${formatPercent(language.share)} of lines`),
+  });
+  add(threads > 0, {
+    key: "threads",
+    label: "THREADS",
+    value: formatInt(threads),
+    sub: keep(projects > 0 && plural(projects, "project", "projects"), runs > 0 && `${(runs / threads).toFixed(1)} runs each`),
+  });
+  add(activeDays > 0, {
+    key: "activeDays",
+    label: "ACTIVE DAYS",
+    value: formatInt(activeDays),
+    sub: keep(data.period?.allTime ? "all time" : `in ${String(data.period?.label ?? "")}`.trim(), num(rhythm?.currentStreak) > 1 && `${formatInt(num(rhythm?.currentStreak))}-day streak now`),
+  });
+  const messages = num(a?.userMessages) + num(a?.assistantMessages);
+  add(messages > 0, {
+    key: "messages",
+    label: "MESSAGES",
+    value: formatCompact(messages),
+    sub: keep(num(a?.userMessages) > 0 && plural(num(a?.userMessages), "prompt", "prompts")),
+  });
+  const project = (Array.isArray(data.projects) ? data.projects : []).find((entry) => entry && num(entry.runs) > 0);
+  add(Boolean(project), {
+    key: "topProject",
+    label: "TOP PROJECT",
+    value: text(project?.name, "Project"),
+    sub: keep(project && plural(num(project.runs), "run", "runs")),
+  });
+  add(checkpoints > 0, { key: "checkpoints", label: "CHECKPOINTS", value: formatInt(checkpoints), sub: ["saved"] });
+  add(prs > 0, { key: "prs", label: "PULL REQUESTS", value: formatInt(prs), sub: ["linked to threads"] });
+  const peakHour = rhythm?.peakHour;
+  add(Boolean(peakHour && Number.isFinite(peakHour.hour) && peakHour.label), {
+    key: "peakHour",
+    label: "PEAK HOUR",
+    value: String(peakHour?.label ?? DASH),
+    sub: keep(typeof peakHour?.persona === "string" && peakHour.persona),
+  });
+  add(Boolean(git?.topRepo), { key: "topRepo", label: "TOP REPO", value: git?.topRepo?.name ?? DASH, sub: keep(git?.topRepo && plural(git.topRepo.commits, "commit", "commits")) });
+  const current = num(rhythm?.currentStreak);
+  add(current > 1 && current !== input.streak.days, { key: "currentStreak", label: "CURRENT STREAK", value: formatInt(current), unit: "d", sub: ["still going"] });
+  const busiest = gitMode ? data.git?.busiestDay : rhythm?.busiestDay;
+  add(Boolean(busiest && typeof busiest.date === "string" && DATE.test(busiest.date) && num(busiest.count) > 0), {
+    key: "busiestDay",
+    label: "BUSIEST DAY",
+    value: busiest ? formatDayLabel(busiest.date) : DASH,
+    sub: [dayUnit && busiest ? count(num(busiest.count), dayUnit) : "most active"],
+  });
+
+  const chosen = cells.filter((entry) => entry.has && !used.has(entry.cell.key)).map((entry) => entry.cell);
+  // Only a report with almost nothing in it gets here: honest zeros, never blanks.
+  const empty: SpecCell[] = [
+    { key: "streak", label: "STREAK", value: "0", unit: "d", sub: ["starts with your next run"] },
+    { key: "activeDays", label: "ACTIVE DAYS", value: "0", sub: [data.period?.allTime ? "all time" : `in ${String(data.period?.label ?? "")}`.trim()] },
+    { key: "bestMonth", label: "BEST MONTH", value: DASH, sub: [input.bestMonth.sub] },
+    { key: "bestDay", label: "BEST DAY", value: DASH, sub: [gitMode ? "no weekday data" : "no runs yet"] },
+    { key: "threads", label: "THREADS", value: "0", sub: ["no threads yet"] },
+    { key: "projects", label: "PROJECTS", value: "0", sub: ["no projects yet"] },
+    { key: "checkpoints", label: "CHECKPOINTS", value: "0", sub: ["none saved yet"] },
+    { key: "prs", label: "PULL REQUESTS", value: "0", sub: ["none linked yet"] },
+    { key: "messages", label: "MESSAGES", value: "0", sub: ["no prompts yet"] },
+  ];
+  for (const cell of empty) {
+    if (chosen.length >= 6) break;
+    if (!used.has(cell.key) && !chosen.some((entry) => entry.key === cell.key)) chosen.push(cell);
+  }
+  return chosen.slice(0, 6);
 }

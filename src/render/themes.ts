@@ -1,5 +1,4 @@
 import type { ThemeId } from "../contract";
-import { PORTRAIT_LEVELS } from "./avatar";
 import type { FontKey } from "./text";
 
 export interface TileStyle {
@@ -30,8 +29,8 @@ export interface Theme {
   frame: string;
   paper: string;
   inkDot: string;
-  /** Halftone dots, or square cells mapped paper → frame → ink for a crisp duotone portrait. */
-  portrait: "halftone" | "duotone";
+  /** `photo`: the real photo when the report carries one, else crisp ink dots in a ruled circle. */
+  portrait: "halftone" | "photo";
   badgeFill: string;
   badgeInk: string;
   badgeFont: FontKey;
@@ -51,40 +50,52 @@ export interface Theme {
 }
 
 /**
- * The default: a dark telemetry dossier. Colour is a signal on hairline glass panels, never a fill,
- * and each tile keeps one accent: cobalt runs, mint streak, amber month, violet swarm, cyan tokens.
+ * The signature palette: a printed datasheet. Flat paper, matte ink, graphite and stone greys, and
+ * one signal orange kept for the few marks that should be seen first.
  */
+export const PAPER = {
+  paper: "#F4F3EE",
+  ink: "#111111",
+  graphite: "#57554E",
+  warm: "#9A978E",
+  stone: "#C9C5B8",
+  tint: "#EAE7DF",
+  hairline: "rgba(17,17,17,0.16)",
+  signal: "#FF4D00",
+} as const;
+
 const signature: Theme = {
   id: "signature",
   name: "Signature",
-  bg: "#05060A",
+  bg: PAPER.paper,
   texture: "none",
-  textureColor: "#FFFFFF",
-  text: "#F2F4FA",
-  muted: "#8A91A6",
-  surface: "#0B0D14",
-  surfaceBorder: "rgba(255,255,255,0.09)",
-  frame: "#5B6CFF",
-  paper: "#E4E8F2",
-  inkDot: "#0B0F24",
-  portrait: "duotone",
-  badgeFill: "rgba(91,108,255,0.14)",
-  badgeInk: "#C3CAFF",
+  textureColor: PAPER.ink,
+  text: PAPER.ink,
+  muted: PAPER.graphite,
+  surface: PAPER.tint,
+  surfaceBorder: PAPER.hairline,
+  frame: PAPER.ink,
+  paper: PAPER.paper,
+  inkDot: PAPER.ink,
+  portrait: "photo",
+  badgeFill: PAPER.paper,
+  badgeInk: PAPER.ink,
   badgeFont: "mono800",
   cursor: false,
+  // Story slides: paper and stone sheets, one inverted ink spread for the swarm.
   tiles: [
-    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(91,108,255,0.32)", peak: "#5B6CFF", border: "#5B6CFF" },
-    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(52,211,153,0.26)", peak: "#34D399", border: "#34D399" },
-    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(251,191,36,0.26)", peak: "#FBBF24", border: "#FBBF24" },
-    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(167,139,250,0.28)", peak: "#A78BFA", border: "#A78BFA" },
-    { fill: "#10131E", fillTo: "#0B0D14", ink: "#F2F4FA", sub: "#8A91A6", mark: "rgba(56,189,248,0.26)", peak: "#38BDF8", border: "#38BDF8" },
+    { fill: PAPER.paper, ink: PAPER.ink, sub: PAPER.graphite, mark: PAPER.ink, peak: PAPER.signal, border: PAPER.hairline },
+    { fill: PAPER.tint, ink: PAPER.ink, sub: PAPER.graphite, mark: PAPER.ink, peak: PAPER.signal, border: PAPER.hairline },
+    { fill: PAPER.paper, ink: PAPER.ink, sub: PAPER.graphite, mark: PAPER.ink, peak: PAPER.signal, border: PAPER.hairline },
+    { fill: PAPER.ink, ink: PAPER.paper, sub: PAPER.warm, mark: PAPER.paper, peak: PAPER.signal },
+    { fill: PAPER.tint, ink: PAPER.ink, sub: PAPER.graphite, mark: PAPER.stone, peak: PAPER.ink, border: PAPER.hairline },
   ],
-  series: ["#5B6CFF", "#38BDF8", "#A78BFA", "#FBBF24", "#34D399"],
-  heat: ["#121522", "#1C2563", "#3B50E6", "#38BDF8", "#7CF0C5"],
-  sparkle: "#FFFFFF",
+  series: [PAPER.ink, PAPER.signal, PAPER.graphite, PAPER.warm, PAPER.stone],
+  heat: ["#E4E1D7", "#B8B4A8", "#6B685F", PAPER.ink, PAPER.signal],
+  sparkle: PAPER.ink,
   display: "sans600",
   numbers: "sans600",
-  powerAccent: "#34D399",
+  powerAccent: PAPER.signal,
 };
 
 const neon: Theme = {
@@ -190,21 +201,4 @@ export const THEMES: Record<ThemeId, Theme> = { signature, neon, obsidian, termi
 
 export function getTheme(id: ThemeId | undefined): Theme {
   return (id && THEMES[id]) || signature;
-}
-
-function mix(a: string, b: string, t: number): string {
-  const pa = Number.parseInt(a.slice(1), 16);
-  const pb = Number.parseInt(b.slice(1), 16);
-  const channel = (shift: number) => Math.round(((pa >> shift) & 255) * (1 - t) + ((pb >> shift) & 255) * t);
-  return `#${((channel(16) << 16) | (channel(8) << 8) | channel(0)).toString(16).padStart(6, "0").toUpperCase()}`;
-}
-
-/** The duotone portrait's colour per band, from paper through the frame colour to ink. */
-export function portraitColors(theme: Theme): string[] {
-  const stops = [theme.paper, mix(theme.paper, theme.frame, 0.55), theme.frame, mix(theme.frame, theme.inkDot, 0.6), theme.inkDot];
-  return Array.from({ length: PORTRAIT_LEVELS }, (_, level) => {
-    const x = (level / (PORTRAIT_LEVELS - 1)) * (stops.length - 1);
-    const i = Math.min(stops.length - 2, Math.floor(x));
-    return mix(stops[i] ?? theme.paper, stops[i + 1] ?? theme.inkDot, x - i);
-  });
 }

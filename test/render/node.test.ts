@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Resvg } from "@resvg/resvg-js";
 import { describe, expect, it } from "vitest";
-import { buildStoryHtml, loadAvatarBitmap } from "../../src/render/node";
+import { buildStoryHtml, loadAvatar } from "../../src/render/node";
 import { STORY_PAYLOAD_ELEMENT_ID, serializeStoryPayload } from "../../src/render/story-payload";
 import { demo } from "./samples";
 
@@ -51,24 +51,24 @@ describe.skipIf(!existsSync(TEMPLATE))("buildStoryHtml (needs `npm run build:sto
   });
 });
 
-describe("loadAvatarBitmap", () => {
+describe("loadAvatar", () => {
   const dir = mkdtempSync(join(tmpdir(), "t3w-avatar-"));
 
   it("dithers a local PNG into a contract-valid bitmap", async () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><defs><linearGradient id="g"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><rect width="80" height="60" fill="url(#g)"/><circle cx="40" cy="30" r="14" fill="#123"/></svg>`;
     const file = join(dir, "face.png");
     writeFileSync(file, new Resvg(svg).render().asPng());
-    const bitmap = await loadAvatarBitmap(file);
+    const { bitmap } = await loadAvatar(file);
     expect(bitmap.data).toHaveLength(bitmap.size * bitmap.size);
     expect(bitmap.data).toMatch(/^[0-3]+$/);
     expect(new Set(bitmap.data).size).toBeGreaterThanOrEqual(3);
   });
 
   it("rejects readably on a missing file, a non-image and a bad GitHub name", async () => {
-    await expect(loadAvatarBitmap(join(dir, "nope.png"))).rejects.toThrow(/not found/);
+    await expect(loadAvatar(join(dir, "nope.png"))).rejects.toThrow(/not found/);
     const text = join(dir, "notes.txt");
     writeFileSync(text, "hello");
-    await expect(loadAvatarBitmap(text)).rejects.toThrow(/not a PNG, JPEG/);
-    await expect(loadAvatarBitmap("github:../../etc")).rejects.toThrow(/Invalid GitHub username/);
+    await expect(loadAvatar(text)).rejects.toThrow(/not a PNG, JPEG/);
+    await expect(loadAvatar("github:../../etc")).rejects.toThrow(/Invalid GitHub username/);
   });
 });

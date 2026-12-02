@@ -4,6 +4,8 @@
 import { Inflate, deflateSync } from "fflate";
 
 import { SITE_URL, WRAPPED_SCHEMA_VERSION, type WrappedData } from "../contract";
+import { safeAvatarImageUri } from "./avatar-image";
+import { AUTONOMY_LABELS } from "./ops";
 
 export class WrappedDataError extends Error {
   override name = "WrappedDataError";
@@ -123,6 +125,33 @@ function validateProviderShare(value: unknown, path: string) {
   };
 }
 
+function validateOps(value: unknown): void {
+  const ops = record(value, "ops");
+  for (const key of [
+    "avgRunSeconds",
+    "peakParallelAgents",
+    "shellCommands",
+    "fileEdits",
+    "toolCalls",
+    "webSearches",
+    "plansProposed",
+    "worktrees",
+    "marathonThreadRuns",
+  ] as const) {
+    nonNegativeNumber(field(ops, key, "ops"), `ops.${key}`);
+  }
+  numberValue(field(ops, "agentHours", "ops"), "ops.agentHours", { min: 0, max: Number.MAX_SAFE_INTEGER });
+  numberValue(field(ops, "worktreeShare", "ops"), "ops.worktreeShare", { min: 0, max: 1 });
+
+  const autonomy = record(field(ops, "autonomy", "ops"), "ops.autonomy");
+  for (const key of ["fullAccess", "auto", "approvalRequired"] as const) {
+    nonNegativeNumber(field(autonomy, key, "ops.autonomy"), `ops.autonomy.${key}`);
+  }
+  const label = field(autonomy, "label", "ops.autonomy");
+  if (!(AUTONOMY_LABELS as readonly unknown[]).includes(label)) fail("ops.autonomy.label is not a known label");
+  numberValue(field(autonomy, "handsOffPct", "ops.autonomy"), "ops.autonomy.handsOffPct", { integer: true, min: 0, max: 100 });
+}
+
 /** Validates untrusted JSON (a dropped file, a decoded link) and returns it typed, or throws `WrappedDataError`. */
 export function validateWrappedData(value: unknown): WrappedData {
   const root = record(value, "wrapped data");
@@ -146,6 +175,9 @@ export function validateWrappedData(value: unknown): WrappedData {
   const profile = record(field(root, "profile", "wrapped data"), "profile");
   stringValue(field(profile, "handle", "profile"), "profile.handle", 39);
   validateAvatar(field(profile, "avatar", "profile"));
+  if (profile.avatarImageUri !== undefined && safeAvatarImageUri(profile.avatarImageUri) === null) {
+    fail("profile.avatarImageUri must be a bounded PNG or JPEG data URI");
+  }
 
   const privacy = record(field(root, "privacy", "wrapped data"), "privacy");
   const costHidden = booleanValue(field(privacy, "costHidden", "privacy"), "privacy.costHidden");
@@ -292,6 +324,8 @@ export function validateWrappedData(value: unknown): WrappedData {
   stringValue(field(power, "badge", "power"), "power.badge", 64);
   numberValue(field(power, "score", "power"), "power.score", { integer: true, min: 0, max: 100 });
   stringValue(field(power, "tagline", "power"), "power.tagline", 160);
+
+  if (Object.hasOwn(root, "ops") && root.ops !== undefined) validateOps(root.ops);
 
   if (Object.hasOwn(root, "git") && root.git !== undefined && root.git !== null) {
     const git = record(root.git, "git");
@@ -550,6 +584,28 @@ function compactWrappedData(data: WrappedData): unknown {
             data.git.busiestDay === null ? null : [data.git.busiestDay.date, data.git.busiestDay.count],
           ];
   }
+  if (data.ops !== undefined) {
+    compact.op = [
+      data.ops.agentHours,
+      data.ops.avgRunSeconds,
+      data.ops.peakParallelAgents,
+      data.ops.shellCommands,
+      data.ops.fileEdits,
+      data.ops.toolCalls,
+      data.ops.webSearches,
+      data.ops.plansProposed,
+      data.ops.worktrees,
+      data.ops.worktreeShare,
+      data.ops.marathonThreadRuns,
+      [
+        data.ops.autonomy.fullAccess,
+        data.ops.autonomy.auto,
+        data.ops.autonomy.approvalRequired,
+        data.ops.autonomy.label,
+        data.ops.autonomy.handsOffPct,
+      ],
+    ];
+  }
   return compact;
 }
 
@@ -701,6 +757,30 @@ function expandWrappedData(value: unknown): unknown {
     if (peak !== null) {
       rhythm.intensityPeak = { count: peak[0], unit: INTENSITY_PEAK_UNIT_CODES[nonNegativeNumber(peak[1], "mi[1][1]")] ?? "invalid" };
     }
+  }
+  if (Object.hasOwn(compact, "op")) {
+    const op = tuple(compact.op, "op", 12);
+    const autonomy = tuple(op[11], "op[11]", 5);
+    expanded.ops = {
+      agentHours: op[0],
+      avgRunSeconds: op[1],
+      peakParallelAgents: op[2],
+      shellCommands: op[3],
+      fileEdits: op[4],
+      toolCalls: op[5],
+      webSearches: op[6],
+      plansProposed: op[7],
+      worktrees: op[8],
+      worktreeShare: op[9],
+      marathonThreadRuns: op[10],
+      autonomy: {
+        fullAccess: autonomy[0],
+        auto: autonomy[1],
+        approvalRequired: autonomy[2],
+        label: autonomy[3],
+        handsOffPct: autonomy[4],
+      },
+    };
   }
   if (Object.hasOwn(compact, "gi")) {
     if (compact.gi === null) {

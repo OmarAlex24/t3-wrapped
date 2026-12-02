@@ -5,7 +5,7 @@
 > An unofficial, community-made Year in Review tool for T3 Code users. Not affiliated with Ping Labs / T3.
 
 <p align="center">
-  <img src="docs/card-signature.png" alt="Example t3-wrapped card in the Signature theme: agent runs with a monthly chart, tokens and cache hit, streak, subagents, peak month, top models and a year of activity" width="360">
+  <img src="docs/card-signature.png" alt="Example t3-wrapped card in the Signature theme, a printed datasheet on warm paper: agent runs charted by month, then numbered cells for agent time, shell commands, tokens, streak, autonomy and subagents, the model mix and a year of daily activity" width="360">
 </p>
 
 The card above is generated from built-in demo data (`npx t3-wrapped --demo`).
@@ -48,7 +48,7 @@ Requires Node.js 22.13 or newer.
 | `--no-git` | Turn off local Git history scanning |
 | `--no-transcripts` | Turn off provider transcript scanning in the no T3 data fallback |
 | `--handle <name>` | Handle shown on the card, without the `@`. Detected from local git config when omitted |
-| `--avatar <path\|github:user>` | Image to use for the card's avatar |
+| `--avatar <path\|github:user>` | PNG, JPEG, GIF or WebP image to use for the card's avatar. The photo is written to the JSON file and the HTML story only: share links and `--json` output never include it |
 | `--theme <signature\|neon\|obsidian\|terminal>` | Card and story look. Defaults to `signature` |
 | `--format <story\|square>` | Card shape. Defaults to `story` |
 | `--no-cost` | Leave every dollar figure out of the card, story, JSON and share link |
@@ -101,6 +101,7 @@ Usage records that appear on more than one machine are counted once.
 
 - **Activity:** agent runs, threads, messages, subagents spawned, code checkpoints, linked pull requests, active projects and active days.
 - **Tokens:** total, input, output, cached and reasoning tokens, cache hit rate, estimated API value and cache savings.
+- **Agent ops:** agent hours, most agents running at once, shell commands, file edits, tool calls, web searches, plans proposed, threads that ran in their own worktree, the longest single thread, and how much ran without waiting for approval. Only with T3 Code v2 data.
 - **Rhythm:** longest and current streak, best month, best weekday, peak hour with a persona, and a full-year activity heatmap.
 - **Git:** unique non-merge commits, lines added and deleted, active repositories, top languages, top repositories, and commit timing. Worktrees, clones and forks are deduplicated by commit SHA.
 - **Models and providers:** your top five models by runs and by tokens, and the provider mix.
@@ -113,7 +114,7 @@ t3-wrapped is built to be safe to run on a machine you care about.
 - **Read-only.** The database is opened read-only and only aggregate queries run against it. Nothing is copied, even for multi-gigabyte databases.
 - **Aggregates only.** It never reads message text, prompts, thread titles, file paths or pull request URLs. The only free text that leaves the database is the title of your top five projects, and `--private` removes those too. Git output contains only totals, repository directory basenames and language names. Under `--private`, repository names become `Repo #1`, `Repo #2`, and so on.
 - **Local.** The CLI makes no network requests, with one exception you opt into: `--avatar github:<user>` downloads that public avatar. Git history, provider transcripts, the JSON, the card and the share payload are all read or created on your machine.
-- **Share links carry the data themselves.** `--share-url` packs the summary into the part of the URL after `#`, which browsers never send to a server. The website has no backend, no analytics and no trackers; a dropped `t3-wrapped.json` is read in your browser and never uploaded.
+- **Share links carry the data themselves.** `--share-url` packs the summary into the part of the URL after `#`, which browsers never send to a server. Avatar photos are deliberately left out of that payload; links carry only the tiny halftone avatar. The website has no backend, no analytics and no trackers; a dropped `t3-wrapped.json` is read in your browser and never uploaded.
 
 One thing to know: T3 Code keeps its database in SQLite's write-ahead-log mode. Reading such a database while T3 Code is closed makes SQLite create two small companion files next to it (`statev2.sqlite-wal`, empty, and `statev2.sqlite-shm`, 32 KB). They are harmless, the database file itself is never touched, and T3 Code reuses them the next time it starts.
 
@@ -127,6 +128,9 @@ One thing to know: T3 Code keeps its database in SQLite's write-ahead-log mode. 
 - Without a usage cache, token totals fall back to the per-turn usage stored in the database. Those are shown without any dollar figure.
 - If no T3 Code database or usage cache exists, Claude and Codex transcript logs are scanned for token totals instead, and the current directory is scanned when it is a Git repository. Pass `--repos ~/Projects` for a broader Git-only report. This fallback reads bounded JSONL files locally and never combines transcript tokens with a usage cache, which would count the same provider sessions twice.
 - "Estimated API value" is what the tokens would have cost at API list prices. It is not what you paid, especially on a subscription.
+- Agent hours add up each run's wall time from request to completion, counted as at least one second and at most one hour, so a run that was left open overnight adds an hour, not a day. Peak parallel is the most runs in flight at one moment under the same rule, on a single machine.
+- Autonomy counts the threads created in the period by runtime mode. `Full YOLO` means fewer than 0.5% of threads waited for approval and at least half ran with full access; then `Hands-Off` (90% or more without approval), `Trust, But Verify` (half or more) and `Manual Pilot`.
+- Shell commands, file edits, tool calls, web searches and plans are counted through a database index only, never by reading the items themselves. A yearly report counts every item in threads that had a run that year, so a thread carried over from the year before brings its earlier items with it; all-time reports count everything. A database from a T3 Code version without that index gets a warning and no counts, instead of a scan that could take minutes.
 - Message counts are read from database indexes rather than the message table, to stay fast on very large databases. Two small approximations follow: user messages are dated by their last update, and the rare system message is counted with assistant messages.
 
 ## The website

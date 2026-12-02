@@ -14,6 +14,9 @@ import { buildWrapped } from "../src/metrics/build";
 import { emptyRawAggregates } from "../src/metrics/raw";
 import { slotForLocal } from "./helpers/sqlite";
 
+
+const VALID_JPEG_URI = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRQBAwQEBQQFCQUFCRQNCw0UFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFP/AABEIAAIAAgMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/APtbw98PvC39gab/AMU1o/8Ax7Rf8uEX9wf7Nfx5icyx3t6n7+e7+0+/qfrOLzfMfrNT/aZ/E/ty7+p//9k=";
+
 function fixture(): WrappedData {
   return JSON.parse(readFileSync("fixtures/demo-2026.json", "utf8")) as WrappedData;
 }
@@ -95,6 +98,59 @@ describe("validateWrappedData", () => {
     hidden.privacy.costHidden = true;
     expectWrappedError(() => validateWrappedData(hidden), /cost must be null/);
   });
+
+
+  it("accepts a safe avatar photo and rejects unsafe or malformed avatarImageUri values", () => {
+    const valid = fixture();
+    valid.profile.avatarImageUri = VALID_JPEG_URI;
+    expect(() => validateWrappedData(valid)).not.toThrow();
+
+    const badScheme = fixture();
+    badScheme.profile.avatarImageUri = "https://example.com/avatar.jpg";
+    expectWrappedError(() => validateWrappedData(badScheme), /avatarImageUri/);
+
+    const badImage = fixture();
+    badImage.profile.avatarImageUri = "data:image/jpeg;base64,aaaa";
+    expectWrappedError(() => validateWrappedData(badImage), /avatarImageUri/);
+  });
+
+  it("strictly validates ops when present and accepts its absence", () => {
+    const absent = fixture() as unknown as Record<string, unknown>;
+    delete absent.ops;
+    expect(() => validateWrappedData(absent)).not.toThrow();
+
+    const negative = fixture();
+    negative.ops!.shellCommands = -1;
+    expectWrappedError(() => validateWrappedData(negative), /ops\.shellCommands/);
+
+    const badShare = fixture();
+    badShare.ops!.worktreeShare = 1.01;
+    expectWrappedError(() => validateWrappedData(badShare), /ops\.worktreeShare/);
+
+    const badPct = fixture();
+    badPct.ops!.autonomy.handsOffPct = 101;
+    expectWrappedError(() => validateWrappedData(badPct), /ops\.autonomy\.handsOffPct/);
+
+    const badLabel = fixture();
+    badLabel.ops!.autonomy.label = "x".repeat(33);
+    expectWrappedError(() => validateWrappedData(badLabel), /ops\.autonomy\.label/);
+
+    const huge = fixture();
+    huge.ops!.autonomy.fullAccess = 1e308;
+    expectWrappedError(() => validateWrappedData(huge), /ops\.autonomy\.fullAccess/);
+
+    const fractional = fixture();
+    fractional.ops!.peakParallelAgents = 3.5;
+    expectWrappedError(() => validateWrappedData(fractional), /ops\.peakParallelAgents/);
+
+    const escapeLabel = fixture();
+    escapeLabel.ops!.autonomy.label = "\u001b[31mFAKE";
+    expectWrappedError(() => validateWrappedData(escapeLabel), /ops\.autonomy\.label/);
+
+    const nullOps = fixture() as unknown as Record<string, unknown>;
+    nullOps.ops = null;
+    expectWrappedError(() => validateWrappedData(nullOps), /ops/);
+  });
 });
 
 describe("share codec", () => {
@@ -112,6 +168,25 @@ describe("share codec", () => {
     const data = fixture();
     data.profile.avatar = { size: 2, data: "0123" };
     expect(decodeShare(encodeShare(data))).toEqual(data);
+  });
+
+
+  it("produces byte-identical share URLs with and without a photo, and never decodes one", () => {
+    const withoutPhoto = fixture();
+    const withPhoto = fixture();
+    withPhoto.profile.avatarImageUri = VALID_JPEG_URI;
+    const payloadWithout = encodeShare(withoutPhoto);
+    const payloadWith = encodeShare(withPhoto);
+    expect(payloadWith).toBe(payloadWithout);
+    expect(Object.hasOwn(decodeShare(payloadWith).profile, "avatarImageUri")).toBe(false);
+  });
+
+  it("round trips ops exactly while keeping the demo URL under 2,500 characters", () => {
+    const data = fixture();
+    expect(data.ops).toBeDefined();
+    const url = buildShareUrl(data);
+    expect(url.length).toBeLessThan(2500);
+    expect(decodeShare(url).ops).toEqual(data.ops);
   });
 
   it("rejects corrupt payloads", () => {
@@ -167,6 +242,7 @@ describe("phase 2 share compatibility", () => {
     expect(decoded.sources.tokenSource).toBe("usage-cache");
     expect(decoded.git).toBeUndefined();
     expect(decoded.rhythm.unit).toBeUndefined();
+    expect(Object.hasOwn(decoded, "ops")).toBe(false);
     expect(() => validateWrappedData(decoded)).not.toThrow();
     expect(decodeShare(encodeShare(decoded))).toEqual(decoded);
   });

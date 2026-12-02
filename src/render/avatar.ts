@@ -161,54 +161,6 @@ export function avatarDotPaths(avatar: AvatarBitmap, box: number): { tone: numbe
   return paths;
 }
 
-/** Bands in the duotone portrait, paper first. */
-export const PORTRAIT_LEVELS = 7;
-
-const TENT = [1, 2, 1, 2, 4, 2, 1, 2, 1];
-
-/**
- * Square cells for a crisp duotone portrait inside a `box`-pixel square at the origin. A tent filter
- * undoes most of the ordered dither, a gentle S-curve restores contrast, and the result is cut into
- * `PORTRAIT_LEVELS` bands. Band `k` covers every cell of band `k` or darker, so the stacked paths
- * never leave anti-aliased seams between cells.
- */
-export function avatarTonePaths(avatar: AvatarBitmap, box: number): { level: number; d: string }[] {
-  const n = avatar.size;
-  const cell = box / n;
-  const bands = new Uint8Array(n * n);
-  for (let y = 0; y < n; y += 1) {
-    for (let x = 0; x < n; x += 1) {
-      let sum = 0;
-      let weight = 0;
-      for (let k = 0; k < 9; k += 1) {
-        const yy = y + Math.floor(k / 3) - 1;
-        const xx = x + (k % 3) - 1;
-        if (yy < 0 || xx < 0 || yy >= n || xx >= n) continue;
-        sum += (avatar.data.charCodeAt(yy * n + xx) - 48) * (TENT[k] ?? 0);
-        weight += TENT[k] ?? 0;
-      }
-      const t = sum / weight / 3;
-      const curved = t * t * (3 - 2 * t);
-      bands[y * n + x] = Math.round((t * 0.4 + curved * 0.6) * (PORTRAIT_LEVELS - 1));
-    }
-  }
-  const paths: { level: number; d: string }[] = [];
-  for (let level = 1; level < PORTRAIT_LEVELS; level += 1) {
-    let d = "";
-    for (let y = 0; y < n; y += 1) {
-      let x = 0;
-      while (x < n) {
-        const start = x;
-        while (x < n && (bands[y * n + x] ?? 0) >= level) x += 1;
-        if (x > start) d += `M${round(start * cell)} ${round(y * cell)}h${round((x - start) * cell)}v${round(cell)}h${round((start - x) * cell)}z`;
-        else x += 1;
-      }
-    }
-    if (d) paths.push({ level, d });
-  }
-  return paths;
-}
-
 /** The same dots as SVG markup; the caller positions and clips it. */
 export function avatarDotsSvg(avatar: AvatarBitmap, box: number, ink: string): string {
   return avatarDotPaths(avatar, box)

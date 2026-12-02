@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { formatTerminalSummary, parseCliOptions } from "../src/cli/index";
-import { loadAvatarBitmap } from "../src/render/node";
+import { loadAvatar } from "../src/render/node";
 import { CLI_COMMAND, DEMO, DEMO_FILES, DEMO_STDOUT, buildCommand, buildPrompt, sanitizeHandle } from "../web/src/site/content";
 
 describe("the landing page's sample output", () => {
@@ -91,7 +91,7 @@ describe("the landing page's command and prompt", () => {
       ["-omar", "--handle=-omar"],
     ]) {
       expect(buildCommand(handle)).toBe(`npx github:OmarAlex24/t3-wrapped ${flag} --open`);
-      await expect(loadAvatarBitmap(`github:${handle}`)).rejects.toThrow(/Invalid GitHub username/);
+      await expect(loadAvatar(`github:${handle}`)).rejects.toThrow(/Invalid GitHub username/);
     }
   });
 
