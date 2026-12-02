@@ -8,12 +8,30 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const SCHEMA_PATH = path.join(REPO_ROOT, "test/fixtures/statev2-schema.sql");
 const DATA_DIR = path.join(REPO_ROOT, "bench/.data");
 
+type IndexVariant = "current" | "pre088" | "type-status";
+
 interface CliArgs {
   scale: number;
   scaleLabel: string;
   outPath: string;
   truthPath: string;
   seed: number;
+  runsOverride: number | null;
+  threadsOverride: number | null;
+  turnItemsOverride: number | null;
+  plansOverride: number | null;
+  messagesPerRun: number;
+  turnItemOverflowBytes: number;
+  indexVariant: IndexVariant;
+  runAnalyze: boolean;
+}
+
+function parsePositiveInt(flag: string, raw: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0) {
+    throw new Error(`Invalid ${flag} value: ${raw}`);
+  }
+  return n;
 }
 
 function parseArgs(argv: readonly string[]): CliArgs {
@@ -22,9 +40,17 @@ function parseArgs(argv: readonly string[]): CliArgs {
   let outPath: string | null = null;
   let truthPath: string | null = null;
   let seed = 42;
+  let runsOverride: number | null = null;
+  let threadsOverride: number | null = null;
+  let turnItemsOverride: number | null = null;
+  let plansOverride: number | null = null;
+  let messagesPerRun = 3;
+  let turnItemOverflowBytes = 6500;
+  let indexVariant: IndexVariant = "current";
+  let runAnalyze = false;
 
   for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
+    const arg = argv[i]!;
     if (arg === "--scale" && i + 1 < argv.length) {
       scaleLabel = argv[++i]!;
       if (scaleLabel === "small") {
@@ -44,23 +70,184 @@ function parseArgs(argv: readonly string[]): CliArgs {
       truthPath = path.resolve(argv[++i]!);
     } else if (arg === "--seed" && i + 1 < argv.length) {
       seed = Number(argv[++i]!);
+    } else if (arg === "--runs" && i + 1 < argv.length) {
+      runsOverride = parsePositiveInt("--runs", argv[++i]!);
+    } else if (arg === "--threads" && i + 1 < argv.length) {
+      threadsOverride = parsePositiveInt("--threads", argv[++i]!);
+    } else if (arg === "--turn-items" && i + 1 < argv.length) {
+      turnItemsOverride = parsePositiveInt("--turn-items", argv[++i]!);
+    } else if (arg === "--plans" && i + 1 < argv.length) {
+      plansOverride = parsePositiveInt("--plans", argv[++i]!);
+    } else if (arg === "--messages-per-run" && i + 1 < argv.length) {
+      const parsed = Number(argv[++i]!);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error(`Invalid --messages-per-run value`);
+      }
+      messagesPerRun = parsed;
+    } else if (arg === "--turn-item-overflow-bytes" && i + 1 < argv.length) {
+      turnItemOverflowBytes = parsePositiveInt("--turn-item-overflow-bytes", argv[++i]!);
+    } else if (arg === "--index-variant" && i + 1 < argv.length) {
+      const v = argv[++i]!;
+      if (v !== "current" && v !== "pre088" && v !== "type-status") {
+        throw new Error(`Invalid --index-variant value: ${v} (expected current|pre088|type-status)`);
+      }
+      indexVariant = v;
+    } else if (arg === "--analyze") {
+      runAnalyze = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: npx tsx bench/make-big-db.ts [--scale small|default|<number>] [--out <path>] [--truth-out <path>] [--seed <int>]",
+        [
+          "Usage: npx tsx bench/make-big-db.ts [options]",
+          "  --scale small|default|<number>       Scale multiplier (default: 1)",
+          "  --runs <int>                         Override run row count (default: 200000 * scale)",
+          "  --threads <int>                      Override thread row count (default: 40000 * scale)",
+          "  --turn-items <int>                   Override turn_items row count (default: 1200000 * scale)",
+          "  --plans <int>                        Override plans row count (default: 18000 * scale)",
+          "  --messages-per-run <number>          Messages per run (default: 3; 0 skips messages)",
+          "  --turn-item-overflow-bytes <int>     Mean large turn-item payload bytes (default: 6500)",
+          "  --index-variant current|pre088|type-status  Turn-item index schema (default: current)",
+          "  --analyze                            Run ANALYZE (populates sqlite_stat1; off by default)",
+          "  --out <path>                         Output SQLite file path",
+          "  --truth-out <path>                   Output ground-truth JSON path",
+          "  --seed <int>                         PRNG seed (default: 42)",
+        ].join("\n"),
       );
       process.exit(0);
     }
   }
 
-  const defaultName =
+  const suffix =
+    (indexVariant !== "current" ? `-${indexVariant}` : "") + (runAnalyze ? "-analyzed" : "");
+  const baseName =
     scaleLabel === "small"
-      ? "statev2-small.sqlite"
+      ? `statev2-small${suffix}.sqlite`
       : scaleLabel === "default"
-        ? "statev2-big.sqlite"
-        : `statev2-scale-${scaleLabel}.sqlite`;
-  const finalOut = outPath ?? path.join(DATA_DIR, defaultName);
+        ? `statev2-big${suffix}.sqlite`
+        : `statev2-scale-${scaleLabel}${suffix}.sqlite`;
+  const finalOut = outPath ?? path.join(DATA_DIR, baseName);
   const finalTruth = truthPath ?? `${finalOut}.truth.json`;
-  return { scale, scaleLabel, outPath: finalOut, truthPath: finalTruth, seed };
+  return {
+    scale,
+    scaleLabel,
+    outPath: finalOut,
+    truthPath: finalTruth,
+    seed,
+    runsOverride,
+    threadsOverride,
+    turnItemsOverride,
+    plansOverride,
+    messagesPerRun,
+    turnItemOverflowBytes,
+    indexVariant,
+    runAnalyze,
+  };
+}
+
+/**
+ * Exact DDL copied verbatim from live T3 Code statev2.sqlite for tables not yet present
+ * in test/fixtures/statev2-schema.sql (deduplicated by name when merged).
+ */
+const EXTRA_TABLE_STATEMENTS: readonly string[] = [
+  `CREATE TABLE orchestration_v2_projection_plans (
+      plan_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      run_id TEXT,
+      node_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    )`,
+  `CREATE TABLE orchestration_v2_projection_turn_items (
+      turn_item_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      run_id TEXT,
+      node_id TEXT,
+      provider_thread_id TEXT,
+      provider_turn_id TEXT,
+      parent_item_id TEXT,
+      ordinal INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    , inline_work_output INTEGER NOT NULL DEFAULT 0)`,
+];
+
+const TURN_ITEMS_088_INDEX_NAME = "orchestration_v2_projection_turn_items_thread_type_idx";
+const TURN_ITEMS_088_INDEX_SQL = `CREATE INDEX orchestration_v2_projection_turn_items_thread_type_idx
+    ON orchestration_v2_projection_turn_items(thread_id, type, status)`;
+
+const TURN_ITEMS_TYPE_STATUS_INDEX_SQL = `CREATE INDEX orchestration_v2_turn_item_type_status_idx
+    ON orchestration_v2_projection_turn_items(type, status)`;
+
+const EXTRA_INDEX_STATEMENTS: readonly string[] = [
+  // orchestration_v2_projection_plans (2 real indexes)
+  `CREATE INDEX orchestration_v2_projection_plans_run_idx ON orchestration_v2_projection_plans(run_id)`,
+  `CREATE INDEX orchestration_v2_projection_plans_thread_idx ON orchestration_v2_projection_plans(thread_id)`,
+  // orchestration_v2_projection_turn_items (all 18 real indexes from live sqlite_master)
+  `CREATE INDEX orchestration_v2_projection_turn_items_active_ordinal_idx
+    ON orchestration_v2_projection_turn_items(thread_id, ordinal, turn_item_id)
+    WHERE status IN ('pending', 'running', 'waiting')`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_active_run_idx
+    ON orchestration_v2_projection_turn_items(thread_id, run_id)
+    WHERE status IN ('pending', 'running', 'waiting')`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_conversation_idx
+    ON orchestration_v2_projection_turn_items(thread_id, ordinal, type, run_id)
+    WHERE type NOT IN (
+      'command_execution', 'reasoning', 'file_change', 'file_search', 'web_search', 'dynamic_tool'
+    )`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_failed_error_idx
+    ON orchestration_v2_projection_turn_items(
+      thread_id, run_id, node_id, updated_at DESC, ordinal DESC, turn_item_id DESC
+    )
+    WHERE type = 'error' AND status = 'failed'`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_message_ordinal_idx
+    ON orchestration_v2_projection_turn_items(
+      thread_id, json_extract(payload_json, '$.messageId'), ordinal
+    )
+    WHERE type IN ('user_message', 'assistant_message') AND json_valid(payload_json)`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_node_ordinal_idx ON orchestration_v2_projection_turn_items(node_id, ordinal)`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_provider_turn_idx ON orchestration_v2_projection_turn_items(provider_turn_id)`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_queued_input_idx
+    ON orchestration_v2_projection_turn_items(run_id)
+    WHERE type = 'user_message'
+      AND json_valid(payload_json)
+      AND json_extract(payload_json, '$.inputIntent') = 'queued_turn'`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_recovery_idx
+    ON orchestration_v2_projection_turn_items(thread_id)
+    WHERE type IN ('command_execution', 'dynamic_tool', 'subagent')
+      AND status IN ('pending', 'running', 'waiting')`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_run_ordinal_idx ON orchestration_v2_projection_turn_items(run_id, ordinal)`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_shell_pending_idx
+    ON orchestration_v2_projection_turn_items(thread_id, run_id)
+    WHERE type IN ('command_execution', 'dynamic_tool', 'subagent')
+      AND status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_stop_request_idx
+    ON orchestration_v2_projection_turn_items(thread_id, run_id)
+    WHERE type = 'run_interrupt_request'`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx ON orchestration_v2_projection_turn_items(thread_id, ordinal, turn_item_id)`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_thread_run_idx
+    ON orchestration_v2_projection_turn_items(thread_id, run_id)`,
+  TURN_ITEMS_088_INDEX_SQL,
+  `CREATE INDEX orchestration_v2_projection_turn_items_usage_limit_idx
+    ON orchestration_v2_projection_turn_items(thread_id)
+    WHERE type = 'error' AND status = 'failed'
+      AND CASE WHEN json_valid(payload_json) THEN
+        json_extract(payload_json, '$.failure.class') = 'usage_limit'
+        ELSE 0 END`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_user_message_idx
+    ON orchestration_v2_projection_turn_items(thread_id, ordinal, turn_item_id)
+    WHERE type = 'user_message'`,
+  `CREATE INDEX orchestration_v2_projection_turn_items_waiting_link_idx
+    ON orchestration_v2_projection_turn_items(thread_id, updated_at DESC, turn_item_id DESC)
+    WHERE type = 'link_request' AND status = 'waiting'`,
+];
+
+function extractCreateObjectName(stmt: string): string | null {
+  const m = stmt.match(
+    /^CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|`([^`]+)`|([A-Za-z0-9_]+))/i,
+  );
+  return m ? (m[1] ?? m[2] ?? m[3] ?? null) : null;
 }
 
 function mulberry32(seed: number): () => number {
@@ -147,6 +334,47 @@ const PROVIDER_MODELS: readonly ProviderModelSpec[] = [
 
 const TOTAL_MODEL_WEIGHT = PROVIDER_MODELS.reduce((s, m) => s + m.weight, 0);
 
+const RUNTIME_MODES: readonly { mode: string; weight: number }[] = [
+  { mode: "full-access", weight: 52 },
+  { mode: "auto", weight: 18 },
+  { mode: "auto-accept-edits", weight: 15 },
+  { mode: "approval-required", weight: 13 },
+  { mode: "custom-sandbox", weight: 2 },
+];
+const TOTAL_RUNTIME_MODE_WEIGHT = RUNTIME_MODES.reduce((s, m) => s + m.weight, 0);
+
+export const OPS_TURN_ITEM_TYPES = [
+  "command_execution",
+  "file_change",
+  "dynamic_tool",
+  "web_search",
+] as const;
+
+interface TurnItemTypeSpec {
+  type: string;
+  weight: number;
+  overflowProb: number;
+  sizeFactor: number;
+}
+
+const TURN_ITEM_TYPES: readonly TurnItemTypeSpec[] = [
+  { type: "command_execution", weight: 280, overflowProb: 0.88, sizeFactor: 1.0 },
+  { type: "dynamic_tool", weight: 220, overflowProb: 0.9, sizeFactor: 1.25 },
+  { type: "reasoning", weight: 200, overflowProb: 0.25, sizeFactor: 0.7 },
+  { type: "file_change", weight: 120, overflowProb: 0.82, sizeFactor: 0.95 },
+  { type: "user_message", weight: 60, overflowProb: 0.18, sizeFactor: 0.75 },
+  { type: "assistant_message", weight: 60, overflowProb: 0.28, sizeFactor: 0.8 },
+  { type: "web_search", weight: 20, overflowProb: 0.85, sizeFactor: 1.0 },
+  { type: "file_search", weight: 15, overflowProb: 0.45, sizeFactor: 0.8 },
+  { type: "subagent", weight: 10, overflowProb: 0.8, sizeFactor: 1.0 },
+  { type: "checkpoint", weight: 8, overflowProb: 0.02, sizeFactor: 0.4 },
+  { type: "error", weight: 4, overflowProb: 0.1, sizeFactor: 0.5 },
+  { type: "todo_list", weight: 1.5, overflowProb: 0.15, sizeFactor: 0.6 },
+  { type: "run_interrupt_request", weight: 1, overflowProb: 0.0, sizeFactor: 0.3 },
+  { type: "link_request", weight: 0.5, overflowProb: 0.0, sizeFactor: 0.3 },
+];
+const TOTAL_TURN_ITEM_WEIGHT = TURN_ITEM_TYPES.reduce((s, t) => s + t.weight, 0);
+
 const PROJECT_NAMES = [
   "t3code",
   "t3-wrapped",
@@ -193,11 +421,17 @@ const YEAR_RANGES: Record<number, { startMs: number; endMs: number; weight: numb
   },
 };
 
-function makeFillerPool(rng: () => number): {
+function makeFillerPool(
+  rng: () => number,
+  turnItemOverflowBytes: number,
+): {
   smallPayloadBodies: string[];
   smallSearchTexts: string[];
   overflowPayloadBodies: string[];
   overflowSearchTexts: string[];
+  turnItemSmallBodies: string[];
+  turnItemOverflowBodies: string[];
+  turnItemHugeBodies: string[];
 } {
   const words = [
     "orchestration",
@@ -249,17 +483,31 @@ function makeFillerPool(rng: () => number): {
   const smallSearchTexts: string[] = [];
   const overflowPayloadBodies: string[] = [];
   const overflowSearchTexts: string[] = [];
+  const turnItemSmallBodies: string[] = [];
+  const turnItemOverflowBodies: string[] = [];
+  const turnItemHugeBodies: string[] = [];
+
+  const baseOverflow = Math.max(4300, turnItemOverflowBytes);
 
   for (let i = 0; i < 64; i++) {
-    // Standard messages (~850 B total row payload -> stays inline on 4 KB leaf pages)
     const smallText = buildText(380 + Math.floor(rng() * 140));
     smallPayloadBodies.push(smallText);
     smallSearchTexts.push(smallText.slice(0, 260));
 
-    // Large messages (~4,700 B total row payload -> > 4,061 B maxLocal, spills to SQLite overflow pages)
     const largeText = buildText(2400 + Math.floor(rng() * 600));
     overflowPayloadBodies.push(largeText);
     overflowSearchTexts.push(largeText.slice(0, 2000));
+
+    // Inline turn-item payloads (~900..1800 B)
+    turnItemSmallBodies.push(buildText(900 + Math.floor(rng() * 900)));
+    // Overflow turn-item payloads (>4061 B maxLocal on 4 KB pages -> spill to SQLite overflow pages)
+    turnItemOverflowBodies.push(
+      buildText(Math.round(baseOverflow * (0.7 + rng() * 0.6))),
+    );
+    // Heavy tool/command outputs (~2x baseOverflow)
+    turnItemHugeBodies.push(
+      buildText(Math.round(baseOverflow * (1.4 + rng() * 1.1))),
+    );
   }
 
   return {
@@ -267,7 +515,43 @@ function makeFillerPool(rng: () => number): {
     smallSearchTexts,
     overflowPayloadBodies,
     overflowSearchTexts,
+    turnItemSmallBodies,
+    turnItemOverflowBodies,
+    turnItemHugeBodies,
   };
+}
+
+interface OpsTurnItemCounts {
+  command_execution: number;
+  file_change: number;
+  dynamic_tool: number;
+  web_search: number;
+  totalTracked: number;
+  allTypesTotal: number;
+}
+
+function makeOpsTurnItemCounts(): OpsTurnItemCounts {
+  return {
+    command_execution: 0,
+    file_change: 0,
+    dynamic_tool: 0,
+    web_search: 0,
+    totalTracked: 0,
+    allTypesTotal: 0,
+  };
+}
+
+function addTurnItemCount(c: OpsTurnItemCounts, type: string): void {
+  c.allTypesTotal += 1;
+  if (
+    type === "command_execution" ||
+    type === "file_change" ||
+    type === "dynamic_tool" ||
+    type === "web_search"
+  ) {
+    c[type] += 1;
+    c.totalTracked += 1;
+  }
 }
 
 interface YearTruth {
@@ -278,6 +562,8 @@ interface YearTruth {
   runsByProject: Record<string, number>;
   threadsCreated: number;
   threadsNonDeletedCreated: number;
+  threadsByRuntimeMode: Record<string, number>;
+  threadsWithWorktree: number;
   userMessages: number;
   assistantMessages: number;
   userMessagesByUpdatedAt: number;
@@ -303,12 +589,30 @@ interface YearTruth {
   };
   activeDaysUtc: number;
   activeProjects: number;
+  ops: {
+    runsWithDuration: number;
+    clampedDurationTotalSec: number;
+    avgRunSeconds: number;
+    peakParallelAgents: number;
+    marathonThreadRuns: number;
+    activeRunThreads: number;
+    turnItemsExactByUpdatedAt: OpsTurnItemCounts;
+    turnItemsByRunThreads: OpsTurnItemCounts;
+    turnItemsByCreatedThreads: OpsTurnItemCounts;
+    turnItemsByRunId: OpsTurnItemCounts;
+    plansByRunThreads: number;
+    plansByCreatedThreads: number;
+    plansByRunId: number;
+    crossYearRunThreads: number;
+  };
 }
 
 interface MutableYearTruth extends YearTruth {
   _prSet: Set<string>;
   _daySet: Set<string>;
   _projectSet: Set<string>;
+  _runThreadCounts: Map<string, number>;
+  _intervals: Array<[number, number]>;
 }
 
 function makeYearTruth(): MutableYearTruth {
@@ -320,6 +624,8 @@ function makeYearTruth(): MutableYearTruth {
     runsByProject: {},
     threadsCreated: 0,
     threadsNonDeletedCreated: 0,
+    threadsByRuntimeMode: {},
+    threadsWithWorktree: 0,
     userMessages: 0,
     assistantMessages: 0,
     userMessagesByUpdatedAt: 0,
@@ -345,19 +651,76 @@ function makeYearTruth(): MutableYearTruth {
     },
     activeDaysUtc: 0,
     activeProjects: 0,
+    ops: {
+      runsWithDuration: 0,
+      clampedDurationTotalSec: 0,
+      avgRunSeconds: 0,
+      peakParallelAgents: 0,
+      marathonThreadRuns: 0,
+      activeRunThreads: 0,
+      turnItemsExactByUpdatedAt: makeOpsTurnItemCounts(),
+      turnItemsByRunThreads: makeOpsTurnItemCounts(),
+      turnItemsByCreatedThreads: makeOpsTurnItemCounts(),
+      turnItemsByRunId: makeOpsTurnItemCounts(),
+      plansByRunThreads: 0,
+      plansByCreatedThreads: 0,
+      plansByRunId: 0,
+      crossYearRunThreads: 0,
+    },
     _prSet: new Set(),
     _daySet: new Set(),
     _projectSet: new Set(),
+    _runThreadCounts: new Map(),
+    _intervals: [],
   };
 }
 
+function computePeakParallel(intervals: Array<[number, number]>): number {
+  if (intervals.length === 0) return 0;
+  // Pack events as timestamp*2 + (0 for end, 1 for start) so end processes before start on tie
+  const events: number[] = new Array(intervals.length * 2);
+  for (let i = 0; i < intervals.length; i++) {
+    const [s, e] = intervals[i]!;
+    events[i * 2] = s * 2 + 1;
+    events[i * 2 + 1] = e * 2;
+  }
+  events.sort((a, b) => a - b);
+  let cur = 0;
+  let peak = 0;
+  for (let i = 0; i < events.length; i++) {
+    if ((events[i]! & 1) === 1) {
+      cur += 1;
+      if (cur > peak) peak = cur;
+    } else {
+      cur -= 1;
+    }
+  }
+  return peak;
+}
+
 function finalizeYearTruth(t: MutableYearTruth): YearTruth {
-  const { _prSet, _daySet, _projectSet, ...rest } = t;
+  const { _prSet, _daySet, _projectSet, _runThreadCounts, _intervals, ...rest } = t;
+  let marathon = 0;
+  for (const c of _runThreadCounts.values()) {
+    if (c > marathon) marathon = c;
+  }
+  const peakParallel = computePeakParallel(_intervals);
+  const avgSec =
+    rest.ops.runsWithDuration > 0
+      ? Math.round(rest.ops.clampedDurationTotalSec / rest.ops.runsWithDuration)
+      : 0;
   return {
     ...rest,
     distinctPullRequests: _prSet.size,
     activeDaysUtc: _daySet.size,
     activeProjects: _projectSet.size,
+    ops: {
+      ...rest.ops,
+      avgRunSeconds: avgSec,
+      peakParallelAgents: peakParallel,
+      marathonThreadRuns: marathon,
+      activeRunThreads: _runThreadCounts.size,
+    },
   };
 }
 
@@ -381,8 +744,36 @@ function main(): void {
 
   const schemaSql = fs.readFileSync(SCHEMA_PATH, "utf8");
   const allStatements = splitSqlStatements(schemaSql);
-  const tableStatements = allStatements.filter((s) => /^CREATE\s+TABLE\b/i.test(s));
-  const indexStatements = allStatements.filter((s) => /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(s));
+  const baseTableStatements = allStatements.filter((s) => /^CREATE\s+TABLE\b/i.test(s));
+  const baseIndexStatements = allStatements.filter((s) => /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(s));
+
+  const seenTables = new Set<string>();
+  const tableStatements: string[] = [];
+  for (const stmt of [...baseTableStatements, ...EXTRA_TABLE_STATEMENTS]) {
+    const name = extractCreateObjectName(stmt);
+    if (name && seenTables.has(name)) continue;
+    if (name) seenTables.add(name);
+    tableStatements.push(stmt);
+  }
+
+  const seenIndexes = new Set<string>();
+  const indexStatements: string[] = [];
+  for (const stmt of [...baseIndexStatements, ...EXTRA_INDEX_STATEMENTS]) {
+    const name = extractCreateObjectName(stmt);
+    if (name === TURN_ITEMS_088_INDEX_NAME) {
+      if (args.indexVariant === "pre088") continue;
+      if (args.indexVariant === "type-status") {
+        if (!seenIndexes.has("orchestration_v2_turn_item_type_status_idx")) {
+          seenIndexes.add("orchestration_v2_turn_item_type_status_idx");
+          indexStatements.push(TURN_ITEMS_TYPE_STATUS_INDEX_SQL);
+        }
+        continue;
+      }
+    }
+    if (name && seenIndexes.has(name)) continue;
+    if (name) seenIndexes.add(name);
+    indexStatements.push(stmt);
+  }
 
   const db = new DatabaseSync(args.outPath);
   db.exec(`
@@ -390,7 +781,7 @@ function main(): void {
     PRAGMA journal_mode = OFF;
     PRAGMA synchronous = OFF;
     PRAGMA temp_store = MEMORY;
-    PRAGMA cache_size = -262144;
+    PRAGMA cache_size = -524288;
     PRAGMA locking_mode = EXCLUSIVE;
   `);
 
@@ -399,10 +790,13 @@ function main(): void {
   }
 
   const rng = mulberry32(args.seed);
-  const pool = makeFillerPool(rng);
+  const pool = makeFillerPool(rng, args.turnItemOverflowBytes);
 
-  const targetRuns = Math.max(100, Math.round(300_000 * args.scale));
-  const targetThreads = Math.max(20, Math.round(30_000 * args.scale));
+  const targetRuns = args.runsOverride ?? Math.max(100, Math.round(200_000 * args.scale));
+  const targetThreads = args.threadsOverride ?? Math.max(20, Math.round(40_000 * args.scale));
+  const targetTurnItems =
+    args.turnItemsOverride ?? Math.max(500, Math.round(1_200_000 * args.scale));
+  const targetPlans = args.plansOverride ?? Math.max(20, Math.round(18_000 * args.scale));
   const targetPrRows = Math.max(10, Math.round(6_000 * args.scale));
   const numProjects = PROJECT_NAMES.length;
 
@@ -428,7 +822,24 @@ function main(): void {
     return PROVIDER_MODELS[0]!;
   };
 
-  // Power-law project weights so top-5 projects dominate realistically
+  const pickRuntimeMode = (): string => {
+    let r = rng() * TOTAL_RUNTIME_MODE_WEIGHT;
+    for (const entry of RUNTIME_MODES) {
+      r -= entry.weight;
+      if (r <= 0) return entry.mode;
+    }
+    return "full-access";
+  };
+
+  const pickTurnItemType = (): TurnItemTypeSpec => {
+    let r = rng() * TOTAL_TURN_ITEM_WEIGHT;
+    for (const spec of TURN_ITEM_TYPES) {
+      r -= spec.weight;
+      if (r <= 0) return spec;
+    }
+    return TURN_ITEM_TYPES[0]!;
+  };
+
   const projectWeights: number[] = [];
   let totalProjectWeight = 0;
   for (let i = 0; i < numProjects; i++) {
@@ -449,17 +860,16 @@ function main(): void {
     const r = rng() * 100;
     const year = r < 22 ? 2024 : r < 60 ? 2025 : 2026;
     const range = YEAR_RANGES[year]!;
-    // Pick a day uniformly, then shape hour toward realistic coding hours (9-23 UTC bias)
     const spanDays = Math.floor((range.endMs - range.startMs) / 86_400_000);
     const dayOffset = Math.floor(rng() * (spanDays + 1));
     const dayStartMs = range.startMs + dayOffset * 86_400_000;
     const hourRoll = rng();
     const hour =
       hourRoll < 0.72
-        ? 13 + Math.floor(rng() * 10) // 13..22 UTC peak
+        ? 13 + Math.floor(rng() * 10)
         : hourRoll < 0.9
-          ? 7 + Math.floor(rng() * 6) // 07..12 UTC
-          : Math.floor(rng() * 7); // 00..06 UTC night owl
+          ? 7 + Math.floor(rng() * 6)
+          : Math.floor(rng() * 7);
     const minute = Math.floor(rng() * 60);
     const second = Math.floor(rng() * 60);
     const ms = Math.floor(rng() * 1000);
@@ -486,14 +896,18 @@ function main(): void {
   }
   db.exec("COMMIT");
 
-  // 2. Insert threads
+  // 2. Insert threads (with realistic runtime_mode, worktreePath, and lifespan profile)
   interface ThreadMeta {
     id: string;
     projectId: string;
     projectTitle: string;
     defaultProvider: string;
     createdMs: number;
+    createdYear: number;
+    maxSpanDays: number;
     runCount: number;
+    itemOrdinal: number;
+    runYearsMask: number; // bit 0=2024, bit 1=2025, bit 2=2026
   }
 
   const insertThread = db.prepare(`
@@ -501,9 +915,10 @@ function main(): void {
       thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
       active_provider_thread_id, created_at, updated_at, archived_at, deleted_at,
       payload_json, provider_instance_id
-    ) VALUES (?, ?, ?, ?, 'full-access', 'default', ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, 'default', ?, ?, ?, ?, ?, ?, ?)
   `);
 
+  const threadPadding = "t".repeat(420);
   const threads: ThreadMeta[] = [];
   db.exec("BEGIN");
   for (let i = 0; i < targetThreads; i++) {
@@ -512,31 +927,44 @@ function main(): void {
     const projectId = projectIds[pIdx]!;
     const projectTitle = PROJECT_NAMES[pIdx]!;
     const spec = pickModel();
+    const runtimeMode = pickRuntimeMode();
     const createdMs = pickYearTimestampMs();
     const createdAt = new Date(createdMs).toISOString();
+    const createdYear = yearOfIso(createdAt);
     const updatedAt = new Date(createdMs + 3_600_000).toISOString();
     const isArchived = rng() < 0.25;
     const isDeleted = rng() < 0.03;
     const archivedAt = isArchived ? updatedAt : null;
     const deletedAt = isDeleted ? updatedAt : null;
     const providerThreadId = `pt:${spec.provider}:${id}`;
-    const payload = JSON.stringify({
-      createdBy: "user",
-      creationSource: "ui",
-      id,
-      projectId,
-      title: `Work on ${projectTitle} #${i + 1}`,
-      providerInstanceId: spec.provider,
-      modelSelection: { instanceId: spec.provider, model: spec.model },
-      worktreePath: `/home/user/src/${projectTitle}`,
-      lineage: { rootThreadId: id },
-    });
+
+    // Realistic worktreePath: ~35% non-null path, ~60% explicit null (matching live T3 Code), ~5% omitted
+    const wtRoll = rng();
+    const hasWorktree = wtRoll < 0.35;
+    const worktreeField =
+      wtRoll < 0.35
+        ? `,"worktreePath":"/home/user/src/${projectTitle}/.worktrees/wt-${i + 1}"`
+        : wtRoll < 0.95
+          ? `,"worktreePath":null`
+          : "";
+
+    // Realistic lifespan: 80% short (0..7d), 14% medium (7..60d), 6% long-lived (60..300d)
+    const spanRoll = rng();
+    const maxSpanDays =
+      spanRoll < 0.8
+        ? 1 + Math.floor(rng() * 7)
+        : spanRoll < 0.94
+          ? 7 + Math.floor(rng() * 54)
+          : 60 + Math.floor(rng() * 241);
+
+    const payload = `{"createdBy":"user","creationSource":"ui","id":"${id}","projectId":"${projectId}","title":"Work on ${projectTitle} #${i + 1}","providerInstanceId":"${spec.provider}","modelSelection":{"instanceId":"${spec.provider}","model":"${spec.model}","options":[{"id":"effort","value":"high"}]},"runtimeMode":"${runtimeMode}","interactionMode":"default","branch":"main"${worktreeField},"pullRequests":[],"activeProviderThreadId":"${providerThreadId}","lineage":{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"${id}"},"forkedFrom":null,"createdAt":"${createdAt}","updatedAt":"${updatedAt}","archivedAt":${archivedAt ? `"${archivedAt}"` : "null"},"deletedAt":${deletedAt ? `"${deletedAt}"` : "null"},"meta":"${threadPadding}"}`;
 
     insertThread.run(
       id,
       projectId,
       `Work on ${projectTitle} #${i + 1}`,
       spec.provider,
+      runtimeMode,
       providerThreadId,
       createdAt,
       updatedAt,
@@ -549,6 +977,8 @@ function main(): void {
     for (const tr of getTruths(createdAt)) {
       tr.threadsCreated += 1;
       if (!isDeleted) tr.threadsNonDeletedCreated += 1;
+      inc(tr.threadsByRuntimeMode, runtimeMode);
+      if (hasWorktree) tr.threadsWithWorktree += 1;
     }
 
     threads.push({
@@ -557,7 +987,11 @@ function main(): void {
       projectTitle,
       defaultProvider: spec.provider,
       createdMs,
+      createdYear,
+      maxSpanDays,
       runCount: 0,
+      itemOrdinal: 0,
+      runYearsMask: 0,
     });
   }
   db.exec("COMMIT");
@@ -599,6 +1033,18 @@ function main(): void {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
   `);
 
+  interface RunSample {
+    runId: string;
+    threadIdx: number;
+    providerThreadId: string;
+    nodeId: string;
+    turnId: string;
+    reqMs: number;
+    compMs: number;
+    reqYear: number;
+  }
+
+  const runSamples: RunSample[] = new Array(targetRuns);
   const checkpointOrdinalByThread = new Int32Array(targetThreads);
   const runPadding = "x".repeat(480);
 
@@ -611,27 +1057,49 @@ function main(): void {
 
   const BATCH_RUNS = 10_000;
   const maxYear2026Ms = YEAR_RANGES[2026]!.endMs;
+  const yearBit = (y: number): number => (y === 2024 ? 1 : y === 2025 ? 2 : y === 2026 ? 4 : 0);
+
+  // Heavy-tail thread picker so marathonThreadRuns is realistic (some threads get 50..200+ runs)
+  const pickThreadIdx = (): number => {
+    if (rng() < 0.08) {
+      // Hot 1% of threads get 8% of runs -> creates realistic marathon threads
+      return Math.floor(rng() * Math.max(1, Math.floor(targetThreads * 0.01)));
+    }
+    return Math.floor(rng() * targetThreads);
+  };
 
   for (let batchStart = 0; batchStart < targetRuns; batchStart += BATCH_RUNS) {
     const batchEnd = Math.min(targetRuns, batchStart + BATCH_RUNS);
     db.exec("BEGIN");
 
     for (let rIdx = batchStart; rIdx < batchEnd; rIdx++) {
-      const tIdx = Math.floor(rng() * targetThreads);
+      const tIdx = pickThreadIdx();
       const thread = threads[tIdx]!;
       thread.runCount += 1;
       const ordinal = thread.runCount;
 
       const spec = pickModel();
-      // Spread run timestamp near the thread's created time (+0..14 days), clamped to 2026-12-01
-      const offsetMs = Math.floor(rng() * 14 * 86_400_000);
-      const reqMs = Math.min(thread.createdMs + offsetMs, maxYear2026Ms - 120_000);
+      const maxOffsetMs = Math.max(0, maxYear2026Ms - 120_000 - thread.createdMs);
+      const offsetMs = Math.floor(rng() * Math.min(thread.maxSpanDays * 86_400_000, maxOffsetMs));
+      const reqMs = thread.createdMs + offsetMs;
       const startMs = reqMs + 250 + Math.floor(rng() * 1500);
-      const durationMs = 2_000 + Math.floor(rng() * 90_000);
+
+      // Realistic run durations: mostly 2s..180s, 3% 3..25m, 0.4% left open >1h (clamped to 3600s)
+      const durRoll = rng();
+      const durationMs =
+        durRoll < 0.005
+          ? 200 + Math.floor(rng() * 700) // <1s -> clamps up to 1s
+          : durRoll < 0.966
+            ? 2_000 + Math.floor(rng() * 178_000)
+            : durRoll < 0.996
+              ? 180_000 + Math.floor(rng() * 1_320_000)
+              : 3_700_000 + Math.floor(rng() * 25_000_000); // >1h -> clamps down to 3600s
       const compMs = Math.min(startMs + durationMs, maxYear2026Ms);
 
       const requestedAt = new Date(reqMs).toISOString();
       const startedAtIso = new Date(startMs).toISOString();
+      const reqYear = yearOfIso(requestedAt);
+      thread.runYearsMask |= yearBit(reqYear);
 
       const statusRoll = rng();
       let status: string;
@@ -661,8 +1129,19 @@ function main(): void {
       const nodeId = `node:${runId}`;
       const attemptId = `att:${runId}:1`;
       const userMsgId = `msg:${runId}:u`;
+      const turnId = `turn:${runId}`;
 
-      // Realistic ~1 KB run payload_json
+      runSamples[rIdx] = {
+        runId,
+        threadIdx: tIdx,
+        providerThreadId,
+        nodeId,
+        turnId,
+        reqMs,
+        compMs,
+        reqYear,
+      };
+
       const runPayload = JSON.stringify({
         id: runId,
         threadId: thread.id,
@@ -698,6 +1177,12 @@ function main(): void {
       totalRuns += 1;
 
       const dayUtc = requestedAt.slice(0, 10);
+      const clampedSec =
+        completedAt !== null
+          ? Math.max(1, Math.min(3600, Math.round((compMs - reqMs) / 1000)))
+          : null;
+      const reqSec = Math.floor(reqMs / 1000);
+
       for (const tr of getTruths(requestedAt)) {
         tr.runs += 1;
         if (status === "completed") tr.runsCompleted += 1;
@@ -706,10 +1191,15 @@ function main(): void {
         inc(tr.runsByProject, thread.projectId);
         tr._daySet.add(dayUtc);
         tr._projectSet.add(thread.projectId);
+        tr._runThreadCounts.set(thread.id, (tr._runThreadCounts.get(thread.id) ?? 0) + 1);
+        if (clampedSec !== null) {
+          tr.ops.runsWithDuration += 1;
+          tr.ops.clampedDurationTotalSec += clampedSec;
+          tr._intervals.push([reqSec, reqSec + clampedSec]);
+        }
       }
 
       // Provider turn row
-      const turnId = `turn:${runId}`;
       const hasTokenUsage = status !== "queued" && rng() < 0.88;
       const hasTurnTokenUsage = status === "completed" && rng() < 0.65;
       let tokenUsageObj: Record<string, unknown> | undefined;
@@ -743,7 +1233,6 @@ function main(): void {
       }
 
       if (hasTurnTokenUsage) {
-        // Multi-step cumulative turn usage is typically 3x-8x the last-step context snapshot
         const mult = 3 + Math.floor(rng() * 6);
         const tInput = (4_000 + Math.floor(rng() * 80_000)) * mult;
         const tCached = Math.floor(tInput * 0.78);
@@ -802,70 +1291,76 @@ function main(): void {
         tr.providerTurns += 1;
       }
 
-      // Messages: 1 user message + 5..6 assistant messages (avg 6.67 msgs/run => ~2.0M messages at scale 1)
-      const assistantCount = rng() < 0.67 ? 6 : 5;
+      // Messages (configurable via --messages-per-run)
+      if (args.messagesPerRun > 0) {
+        const baseAsst = Math.max(0, Math.floor(args.messagesPerRun - 1));
+        const fracAsst = Math.max(0, args.messagesPerRun - 1 - baseAsst);
+        const assistantCount = baseAsst + (rng() < fracAsst ? 1 : 0);
 
-      // User message
-      {
-        const isOverflow = rng() < 0.12;
-        const pIdx2 = Math.floor(rng() * 64);
-        const body = isOverflow
-          ? pool.overflowPayloadBodies[pIdx2]!
-          : pool.smallPayloadBodies[pIdx2]!;
-        const searchText = isOverflow
-          ? pool.overflowSearchTexts[pIdx2]!
-          : pool.smallSearchTexts[pIdx2]!;
-        // Slight delay on updated_at (0..2s)
-        const msgCreatedAt = requestedAt;
-        const msgUpdatedAt = new Date(reqMs + Math.floor(rng() * 2000)).toISOString();
-        const isSlash = rng() < 0.02;
-        const msgPayload = `{"id":"${userMsgId}","threadId":"${thread.id}","runId":"${runId}","role":"user","text":"${isSlash ? "/plan " : ""}${body}"}`;
-        insertMessage.run(
-          userMsgId,
-          thread.id,
-          runId,
-          nodeId,
-          "user",
-          msgCreatedAt,
-          msgUpdatedAt,
-          msgPayload,
-          searchText,
-        );
-        totalMessages += 1;
-        if (isOverflow) totalOverflowMessages += 1;
-        for (const tr of getTruths(msgCreatedAt)) tr.userMessages += 1;
-        for (const tr of getTruths(msgUpdatedAt)) tr.userMessagesByUpdatedAt += 1;
-      }
+        // User message
+        {
+          const isOverflow = rng() < 0.12;
+          const pIdx2 = Math.floor(rng() * 64);
+          const body = isOverflow
+            ? pool.overflowPayloadBodies[pIdx2]!
+            : pool.smallPayloadBodies[pIdx2]!;
+          const searchText = isOverflow
+            ? pool.overflowSearchTexts[pIdx2]!
+            : pool.smallSearchTexts[pIdx2]!;
+          const msgCreatedAt = requestedAt;
+          const msgUpdatedAt = new Date(reqMs + Math.floor(rng() * 2000)).toISOString();
+          const isSlash = rng() < 0.02;
+          const msgPayload = `{"id":"${userMsgId}","threadId":"${thread.id}","runId":"${runId}","role":"user","text":"${isSlash ? "/plan " : ""}${body}"}`;
+          insertMessage.run(
+            userMsgId,
+            thread.id,
+            runId,
+            nodeId,
+            "user",
+            msgCreatedAt,
+            msgUpdatedAt,
+            msgPayload,
+            searchText,
+          );
+          totalMessages += 1;
+          if (isOverflow) totalOverflowMessages += 1;
+          for (const tr of getTruths(msgCreatedAt)) tr.userMessages += 1;
+          for (const tr of getTruths(msgUpdatedAt)) tr.userMessagesByUpdatedAt += 1;
+        }
 
-      // Assistant messages
-      for (let m = 0; m < assistantCount; m++) {
-        const msgId = `msg:${runId}:a:${m}`;
-        const isOverflow = rng() < 0.24;
-        const pIdx2 = Math.floor(rng() * 64);
-        const body = isOverflow
-          ? pool.overflowPayloadBodies[pIdx2]!
-          : pool.smallPayloadBodies[pIdx2]!;
-        const searchText = isOverflow
-          ? pool.overflowSearchTexts[pIdx2]!
-          : pool.smallSearchTexts[pIdx2]!;
-        const mMs = Math.min(startMs + Math.floor(((m + 1) / (assistantCount + 1)) * durationMs), maxYear2026Ms);
-        const mCreatedAt = new Date(mMs).toISOString();
-        const mUpdatedAt = new Date(Math.min(mMs + 1500, maxYear2026Ms)).toISOString();
-        const msgPayload = `{"id":"${msgId}","threadId":"${thread.id}","runId":"${runId}","role":"assistant","text":"${body}"}`;
-        insertMessage.run(
-          msgId,
-          thread.id,
-          runId,
-          nodeId,
-          "assistant",
-          mCreatedAt,
-          mUpdatedAt,
-          msgPayload,
-          searchText,
-        );
-        totalMessages += 1;
-        if (isOverflow) totalOverflowMessages += 1;
-        for (const tr of getTruths(mCreatedAt)) tr.assistantMessages += 1;
+        // Assistant messages
+        for (let m = 0; m < assistantCount; m++) {
+          const msgId = `msg:${runId}:a:${m}`;
+          const isOverflow = rng() < 0.24;
+          const pIdx2 = Math.floor(rng() * 64);
+          const body = isOverflow
+            ? pool.overflowPayloadBodies[pIdx2]!
+            : pool.smallPayloadBodies[pIdx2]!;
+          const searchText = isOverflow
+            ? pool.overflowSearchTexts[pIdx2]!
+            : pool.smallSearchTexts[pIdx2]!;
+          const mMs = Math.min(
+            startMs + Math.floor(((m + 1) / (assistantCount + 1)) * durationMs),
+            maxYear2026Ms,
+          );
+          const mCreatedAt = new Date(mMs).toISOString();
+          const mUpdatedAt = new Date(Math.min(mMs + 1500, maxYear2026Ms)).toISOString();
+          const msgPayload = `{"id":"${msgId}","threadId":"${thread.id}","runId":"${runId}","role":"assistant","text":"${body}"}`;
+          insertMessage.run(
+            msgId,
+            thread.id,
+            runId,
+            nodeId,
+            "assistant",
+            mCreatedAt,
+            mUpdatedAt,
+            msgPayload,
+            searchText,
+          );
+          totalMessages += 1;
+          if (isOverflow) totalOverflowMessages += 1;
+          for (const tr of getTruths(mCreatedAt)) tr.assistantMessages += 1;
+        }
       }
 
       // Subagent (~15% of runs)
@@ -946,7 +1441,217 @@ function main(): void {
     }
   }
 
-  // 4. Insert pull requests (with intentional multi-thread duplicates of same host/repo/number)
+  // Track threads with runs in multiple years for scoping-honesty stats
+  for (const th of threads) {
+    const mask = th.runYearsMask;
+    const multiYear = mask !== 0 && (mask & (mask - 1)) !== 0;
+    if (!multiYear) continue;
+    if (mask & 1) truthByYear["2024"]!.ops.crossYearRunThreads += 1;
+    if (mask & 2) truthByYear["2025"]!.ops.crossYearRunThreads += 1;
+    if (mask & 4) truthByYear["2026"]!.ops.crossYearRunThreads += 1;
+  }
+
+  // 4. Insert orchestration_v2_projection_turn_items (overflow-heavy payloads across all years/threads)
+  const insertTurnItem = db.prepare(`
+    INSERT INTO orchestration_v2_projection_turn_items (
+      turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+      parent_item_id, ordinal, type, status, updated_at, payload_json, inline_work_output
+    ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 0)
+  `);
+
+  let totalTurnItems = 0;
+  let totalOverflowTurnItems = 0;
+  const BATCH_ITEMS = 20_000;
+
+  for (let batchStart = 0; batchStart < targetTurnItems; batchStart += BATCH_ITEMS) {
+    const batchEnd = Math.min(targetTurnItems, batchStart + BATCH_ITEMS);
+    db.exec("BEGIN");
+
+    for (let idx = batchStart; idx < batchEnd; idx++) {
+      // Distribute deterministically across runs (99%) or thread-only NULL run_id (1%)
+      const hasRun = rng() < 0.99;
+      let threadIdx: number;
+      let runId: string | null;
+      let nodeId: string | null;
+      let providerThreadId: string | null;
+      let providerTurnId: string | null;
+      let itemMs: number;
+      let runYear: number | null = null;
+
+      if (hasRun) {
+        const rs = runSamples[Math.floor(rng() * targetRuns)]!;
+        threadIdx = rs.threadIdx;
+        runId = rs.runId;
+        nodeId = rs.nodeId;
+        providerThreadId = rs.providerThreadId;
+        providerTurnId = rs.turnId;
+        runYear = rs.reqYear;
+        const span = Math.max(1000, rs.compMs - rs.reqMs);
+        itemMs = Math.min(rs.reqMs + Math.floor(rng() * span), maxYear2026Ms);
+      } else {
+        threadIdx = Math.floor(rng() * targetThreads);
+        const th = threads[threadIdx]!;
+        runId = null;
+        nodeId = null;
+        providerThreadId = `pt:${th.defaultProvider}:${th.id}`;
+        providerTurnId = null;
+        itemMs = Math.min(th.createdMs + Math.floor(rng() * th.maxSpanDays * 86_400_000), maxYear2026Ms);
+      }
+
+      const thread = threads[threadIdx]!;
+      thread.itemOrdinal += 1;
+      const ord = thread.itemOrdinal;
+      const itemId = `ti:${thread.id}:${ord}`;
+      const typeSpec = pickTurnItemType();
+      const type = typeSpec.type;
+
+      // Realistic status distribution (~93% completed, ~3.5% failed, ~1.5% interrupted, ~1% cancelled, ~1% active)
+      const stRoll = rng();
+      let status: string;
+      if (stRoll < 0.93) status = "completed";
+      else if (stRoll < 0.965) status = "failed";
+      else if (stRoll < 0.98) status = "interrupted";
+      else if (stRoll < 0.99) status = "cancelled";
+      else if (stRoll < 0.994) status = "running";
+      else if (stRoll < 0.997) status = "waiting";
+      else status = "pending";
+
+      const updatedAt = new Date(itemMs).toISOString();
+
+      const pIdx2 = Math.floor(rng() * 64);
+      const isOverflow = rng() < typeSpec.overflowProb;
+      let body: string;
+      if (isOverflow) {
+        totalOverflowTurnItems += 1;
+        body =
+          typeSpec.sizeFactor >= 1.1 && rng() < 0.45
+            ? pool.turnItemHugeBodies[pIdx2]!
+            : pool.turnItemOverflowBodies[pIdx2]!;
+      } else {
+        body = pool.turnItemSmallBodies[pIdx2]!;
+      }
+
+      // Include real fields queried by partial indexes on turn_items
+      let extraJson = "";
+      if (type === "user_message" || type === "assistant_message") {
+        extraJson = `,"messageId":"msg:${itemId}"${type === "user_message" && rng() < 0.04 ? `,"inputIntent":"queued_turn"` : ""}`;
+      } else if (type === "error" && status === "failed" && rng() < 0.25) {
+        extraJson = `,"failure":{"class":"usage_limit","message":"rate limited"}`;
+      } else if (type === "command_execution") {
+        extraJson = `,"command":"npm test","exitCode":${status === "failed" ? 1 : 0}`;
+      } else if (type === "file_change") {
+        extraJson = `,"path":"src/file.ts","kind":"edit"`;
+      } else if (type === "dynamic_tool") {
+        extraJson = `,"toolName":"read_file"`;
+      } else if (type === "web_search") {
+        extraJson = `,"query":"sqlite covering index"`;
+      }
+
+      const payloadJson = `{"id":"${itemId}","threadId":"${thread.id}","type":"${type}","status":"${status}"${extraJson},"output":"${body}"}`;
+
+      insertTurnItem.run(
+        itemId,
+        thread.id,
+        runId,
+        nodeId,
+        providerThreadId,
+        providerTurnId,
+        ord,
+        type,
+        status,
+        updatedAt,
+        payloadJson,
+      );
+      totalTurnItems += 1;
+
+      // Exact updated_at truth
+      for (const tr of getTruths(updatedAt)) {
+        addTurnItemCount(tr.ops.turnItemsExactByUpdatedAt, type);
+      }
+      // Scoped by thread_id IN (threads with a run in year)
+      addTurnItemCount(truthByYear["allTime"]!.ops.turnItemsByRunThreads, type);
+      if (thread.runYearsMask & 1) addTurnItemCount(truthByYear["2024"]!.ops.turnItemsByRunThreads, type);
+      if (thread.runYearsMask & 2) addTurnItemCount(truthByYear["2025"]!.ops.turnItemsByRunThreads, type);
+      if (thread.runYearsMask & 4) addTurnItemCount(truthByYear["2026"]!.ops.turnItemsByRunThreads, type);
+
+      // Scoped by thread_id IN (threads created in year)
+      addTurnItemCount(truthByYear["allTime"]!.ops.turnItemsByCreatedThreads, type);
+      const createdYt = truthByYear[String(thread.createdYear)];
+      if (createdYt) addTurnItemCount(createdYt.ops.turnItemsByCreatedThreads, type);
+
+      // Scoped by run_id IN (runs in year)
+      if (runYear !== null) {
+        addTurnItemCount(truthByYear["allTime"]!.ops.turnItemsByRunId, type);
+        const runYt = truthByYear[String(runYear)];
+        if (runYt) addTurnItemCount(runYt.ops.turnItemsByRunId, type);
+      }
+    }
+
+    db.exec("COMMIT");
+    if (args.scale >= 0.25 && batchEnd % 200_000 === 0) {
+      const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
+      console.log(
+        `[make-big-db] ${batchEnd.toLocaleString()}/${targetTurnItems.toLocaleString()} turn_items (${elapsed}s)`,
+      );
+    }
+  }
+
+  // 5. Insert orchestration_v2_projection_plans
+  const insertPlan = db.prepare(`
+    INSERT INTO orchestration_v2_projection_plans (
+      plan_id, thread_id, run_id, node_id, kind, status, payload_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  let totalPlans = 0;
+  const planStepPadding = "p".repeat(120);
+  db.exec("BEGIN");
+  for (let i = 0; i < targetPlans; i++) {
+    const hasRun = rng() < 0.98;
+    let threadIdx: number;
+    let runId: string | null;
+    let nodeId: string;
+    let runYear: number | null = null;
+
+    if (hasRun) {
+      const rs = runSamples[Math.floor(rng() * targetRuns)]!;
+      threadIdx = rs.threadIdx;
+      runId = rs.runId;
+      nodeId = rs.nodeId;
+      runYear = rs.reqYear;
+    } else {
+      threadIdx = Math.floor(rng() * targetThreads);
+      runId = null;
+      nodeId = `node:plan:${i}`;
+    }
+
+    const thread = threads[threadIdx]!;
+    const planId = `plan:${thread.id}:${i + 1}`;
+    const kind = rng() < 0.7 ? "todo_list" : "proposed_plan";
+    const status = rng() < 0.85 ? "completed" : "active";
+    const planPayload = `{"id":"${planId}","threadId":"${thread.id}","runId":${runId ? `"${runId}"` : "null"},"kind":"${kind}","status":"${status}","steps":[{"id":"s1","text":"Step 1 ${planStepPadding}","status":"completed"},{"id":"s2","text":"Step 2 ${planStepPadding}","status":"completed"},{"id":"s3","text":"Step 3 ${planStepPadding}","status":"${status}"}]}`;
+
+    insertPlan.run(planId, thread.id, runId, nodeId, kind, status, planPayload);
+    totalPlans += 1;
+
+    truthByYear["allTime"]!.ops.plansByRunThreads += 1;
+    if (thread.runYearsMask & 1) truthByYear["2024"]!.ops.plansByRunThreads += 1;
+    if (thread.runYearsMask & 2) truthByYear["2025"]!.ops.plansByRunThreads += 1;
+    if (thread.runYearsMask & 4) truthByYear["2026"]!.ops.plansByRunThreads += 1;
+
+    truthByYear["allTime"]!.ops.plansByCreatedThreads += 1;
+    const createdYt = truthByYear[String(thread.createdYear)];
+    if (createdYt) createdYt.ops.plansByCreatedThreads += 1;
+
+    if (runYear !== null) {
+      truthByYear["allTime"]!.ops.plansByRunId += 1;
+      const runYt = truthByYear[String(runYear)];
+      if (runYt) runYt.ops.plansByRunId += 1;
+    }
+  }
+  db.exec("COMMIT");
+
+  // 6. Insert pull requests (with intentional multi-thread duplicates of same host/repo/number)
   const insertPr = db.prepare(`
     INSERT OR IGNORE INTO projection_thread_pull_requests (
       thread_id, host, repository, number, url, source, linked_at, snapshot_json
@@ -987,20 +1692,56 @@ function main(): void {
 
   const insertDoneMs = performance.now();
   console.log(
-    `[make-big-db] Bulk inserts complete in ${((insertDoneMs - startedAt) / 1000).toFixed(1)}s. Building ${indexStatements.length} indexes...`,
+    `[make-big-db] Bulk inserts complete in ${((insertDoneMs - startedAt) / 1000).toFixed(1)}s. Building ${indexStatements.length} indexes (variant=${args.indexVariant})...`,
   );
 
   for (const stmt of indexStatements) {
     db.exec(stmt);
   }
 
-  // Switch to WAL mode (matching real T3 Code statev2.sqlite; do NOT run ANALYZE because real DB has no sqlite_stat1)
+  if (args.runAnalyze) {
+    console.log(`[make-big-db] Running ANALYZE...`);
+    db.exec("ANALYZE");
+  }
+
+  // Switch to WAL mode (matching real T3 Code statev2.sqlite)
   db.exec(`
     PRAGMA locking_mode = NORMAL;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA wal_checkpoint(TRUNCATE);
   `);
+
+  // Collect dbstat breakdown for key tables and indexes
+  const dbstatSummary = db
+    .prepare(
+      `
+      SELECT
+        name,
+        COUNT(*) AS pages,
+        SUM(CASE WHEN pagetype = 'overflow' THEN 1 ELSE 0 END) AS overflow_pages,
+        SUM(pgsize) AS bytes
+      FROM dbstat
+      WHERE name IN (
+        'orchestration_v2_projection_turn_items',
+        'orchestration_v2_projection_turn_items_thread_type_idx',
+        'orchestration_v2_turn_item_type_status_idx',
+        'orchestration_v2_projection_turn_items_thread_ordinal_idx',
+        'orchestration_v2_projection_turn_items_run_ordinal_idx',
+        'orchestration_v2_projection_runs',
+        'orchestration_v2_projection_threads',
+        'orchestration_v2_projection_threads_worktree_path_idx',
+        'orchestration_v2_projection_plans',
+        'orchestration_v2_projection_plans_thread_idx',
+        'orchestration_v2_projection_plans_run_idx',
+        'orchestration_v2_projection_messages'
+      )
+      GROUP BY name
+      ORDER BY bytes DESC
+    `,
+    )
+    .all() as Array<{ name: string; pages: number; overflow_pages: number; bytes: number }>;
+
   db.close();
 
   const fileSizeBytes = fs.statSync(args.outPath).size;
@@ -1016,6 +1757,8 @@ function main(): void {
     scale: args.scale,
     scaleLabel: args.scaleLabel,
     seed: args.seed,
+    indexVariant: args.indexVariant,
+    analyzed: args.runAnalyze,
     fileSizeBytes,
     fileSizeGiB: Number((fileSizeBytes / 1024 ** 3).toFixed(3)),
     elapsedSec: Number(elapsedSec.toFixed(2)),
@@ -1026,10 +1769,14 @@ function main(): void {
       providerTurns: totalTurns,
       messages: totalMessages,
       overflowMessages: totalOverflowMessages,
+      turnItems: totalTurnItems,
+      overflowTurnItems: totalOverflowTurnItems,
+      plans: totalPlans,
       subagents: totalSubagents,
       checkpoints: totalCheckpoints,
       pullRequestRows: totalPrRows,
     },
+    dbstatSummary,
     groundTruthByYear: finalizedTruth,
   };
 
@@ -1039,12 +1786,22 @@ function main(): void {
   console.log(
     `File: ${args.outPath} (${(fileSizeBytes / 1024 ** 2).toFixed(1)} MiB / ${(fileSizeBytes / 1024 ** 3).toFixed(3)} GiB) in ${elapsedSec.toFixed(1)}s`,
   );
+  console.log(`Index variant: ${args.indexVariant} | ANALYZE: ${args.runAnalyze}`);
   console.log(`Ground truth written to: ${args.truthPath}`);
   console.log("Row counts:", summary.rowCounts);
+  console.log("dbstat breakdown:");
+  for (const row of dbstatSummary) {
+    const mib = (Number(row.bytes) / 1024 ** 2).toFixed(1);
+    const ovPct =
+      Number(row.pages) > 0 ? ((Number(row.overflow_pages) / Number(row.pages)) * 100).toFixed(1) : "0.0";
+    console.log(
+      `  ${row.name}: ${mib} MiB (${row.pages} pages, ${row.overflow_pages} overflow = ${ovPct}%)`,
+    );
+  }
   for (const y of [...YEARS.map(String), "allTime"]) {
     const t = finalizedTruth[y]!;
     console.log(
-      `  [${y}] runs=${t.runs} (completed=${t.runsCompleted}) threads=${t.threadsCreated} (nonDel=${t.threadsNonDeletedCreated}) userMsgs=${t.userMessages} asstMsgs=${t.assistantMessages} subagents=${t.subagents} checkpoints=${t.checkpoints} prs=${t.distinctPullRequests} (rows=${t.pullRequestRows}) activeDays=${t.activeDaysUtc} activeProjects=${t.activeProjects}`,
+      `  [${y}] runs=${t.runs} threads=${t.threadsCreated} (wt=${t.threadsWithWorktree}) turnItemsExactTracked=${t.ops.turnItemsExactByUpdatedAt.totalTracked} byRunThreads=${t.ops.turnItemsByRunThreads.totalTracked} plansByRunThreads=${t.ops.plansByRunThreads} plansByRunId=${t.ops.plansByRunId} peakPar=${t.ops.peakParallelAgents} marathon=${t.ops.marathonThreadRuns}`,
     );
   }
 }
