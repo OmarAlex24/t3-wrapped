@@ -1,7 +1,7 @@
 /**
  * Share-link codec and input validation. Isomorphic: runs in Node and in the browser.
  */
-import { deflateSync, inflateSync } from "fflate";
+import { Inflate, deflateSync } from "fflate";
 
 import { SITE_URL, WRAPPED_SCHEMA_VERSION, type WrappedData } from "../contract";
 
@@ -311,8 +311,27 @@ function base64UrlDecode(payload: string): Uint8Array {
       value &= (1 << bits) - 1;
     }
   }
-  if (value !== 0) fail("Share payload has invalid base64url padding");
+  if (bits === 6 || value !== 0) fail("Share payload has invalid base64url padding");
   return Uint8Array.from(output);
+}
+
+function boundedInflate(compressed: Uint8Array, maxBytes: number): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const inflater = new Inflate();
+  inflater.ondata = (chunk) => {
+    total += chunk.length;
+    if (total > maxBytes) fail("Share payload expands past the safety limit");
+    chunks.push(chunk.slice());
+  };
+  inflater.push(compressed, true);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
 }
 
 function packUints(values: readonly number[]): string {
@@ -624,7 +643,7 @@ export function decodeShare(payload: string): WrappedData {
 
   let inflated: Uint8Array;
   try {
-    inflated = inflateSync(base64UrlDecode(value), { out: new Uint8Array(MAX_DECOMPRESSED_BYTES) });
+    inflated = boundedInflate(base64UrlDecode(value), MAX_DECOMPRESSED_BYTES);
   } catch (error) {
     if (error instanceof WrappedDataError) throw error;
     fail("Share payload is corrupt or cannot be decompressed");

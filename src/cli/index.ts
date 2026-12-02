@@ -229,8 +229,9 @@ export function formatTerminalSummary(data: WrappedData, color: boolean): string
     lines.push(tokenLine);
   }
   if (data.models.top !== null) {
+    const shareUnit = data.models.byRuns.length > 0 ? "runs" : "tokens";
     lines.push(
-      `Top model ${data.models.top.name} (${formatPercent(data.models.top.share)} of runs) · Top provider ${data.providers[0]?.name ?? "none"}${data.providers[0] ? ` (${formatPercent(data.providers[0].share)})` : ""}`,
+      `Top model ${data.models.top.name} (${formatPercent(data.models.top.share)} of ${shareUnit}) · Top provider ${data.providers[0]?.name ?? "none"}${data.providers[0] ? ` (${formatPercent(data.providers[0].share)})` : ""}`,
     );
   }
   if (data.projects.length > 0) {
@@ -355,6 +356,10 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
       const scan = deps.scanDataDirs ?? scanDataDirs;
       raw = await scan(dataDirs, scanWindow);
       if (raw.stateDb === "none" && !raw.hasUsageCache) {
+        if (raw.warnings.length > 0) {
+          for (const warning of raw.warnings.slice(1)) errLine(`warning: ${warning}`);
+          throw new CliError(raw.warnings[0]!);
+        }
         throw new CliError(
           `No T3 Code data found in ${dataDirs.join(", ")}. Try --demo or pass --data-dir <path>.`,
         );

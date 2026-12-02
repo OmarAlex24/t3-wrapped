@@ -93,6 +93,72 @@ describe("rhythm and heatmap metrics", () => {
     expect(data.activity.activeDays).toBe(3);
   });
 
+  it("handles streaks across Feb 28 - Mar 1 in leap and non-leap years and clips streaks at the year boundary", () => {
+    const leapGap = rawWithActivity([
+      { year: 2024, month: 2, day: 28 },
+      { year: 2024, month: 3, day: 1 },
+    ]);
+    expect(build(leapGap, { year: 2024, nowMs: Date.UTC(2024, 11, 31) }).rhythm.longestStreak.days).toBe(1);
+
+    const leapFull = rawWithActivity([
+      { year: 2024, month: 2, day: 28 },
+      { year: 2024, month: 2, day: 29 },
+      { year: 2024, month: 3, day: 1 },
+    ]);
+    expect(build(leapFull, { year: 2024, nowMs: Date.UTC(2024, 11, 31) }).rhythm.longestStreak).toEqual({
+      days: 3,
+      start: "2024-02-28",
+      end: "2024-03-01",
+    });
+
+    const nonLeap = rawWithActivity([
+      { year: 2026, month: 2, day: 28 },
+      { year: 2026, month: 3, day: 1 },
+    ]);
+    expect(build(nonLeap, { year: 2026, nowMs: Date.UTC(2026, 11, 31) }).rhythm.longestStreak).toEqual({
+      days: 2,
+      start: "2026-02-28",
+      end: "2026-03-01",
+    });
+
+    // Activity spanning Dec 30 2025 -> Jan 2 2026 must clip to 2026 when building the 2026 report.
+    const crossYear = rawWithActivity([
+      { year: 2025, month: 12, day: 30 },
+      { year: 2025, month: 12, day: 31 },
+      { year: 2026, month: 1, day: 1 },
+      { year: 2026, month: 1, day: 2 },
+    ]);
+    const y2026 = build(crossYear, { year: 2026, nowMs: Date.UTC(2026, 0, 2, 18) });
+    expect(y2026.rhythm.longestStreak).toEqual({ days: 2, start: "2026-01-01", end: "2026-01-02" });
+    expect(y2026.rhythm.currentStreak).toBe(2);
+    expect(y2026.activity.activeDays).toBe(2);
+  });
+
+  it("keeps distinct untitled projects separate and handles an empty year cleanly", () => {
+    const raw = rawWithActivity([{ year: 2026, month: 1, day: 1 }]);
+    raw.projects = {
+      "0:p1": { title: "named", runs: 5, threads: 1 },
+      "0:p2": { title: "", runs: 4, threads: 1 },
+      "0:p3": { title: "", runs: 3, threads: 1 },
+    };
+    const data = build(raw);
+    expect(data.activity.activeProjects).toBe(3);
+    expect(data.projects[0]).toEqual({ name: "named", runs: 5, threads: 1 });
+    expect(data.projects[1]).toEqual({ name: "Untitled Project", runs: 4, threads: 1 });
+    expect(data.projects[2]).toEqual({ name: "Untitled Project", runs: 3, threads: 1 });
+
+    const empty = emptyRawAggregates();
+    empty.machines = 1;
+    empty.stateDb = "v2";
+    const emptyReport = build(empty, { year: 2024, nowMs: Date.UTC(2026, 11, 2) });
+    expect(emptyReport.activity.runs).toBe(0);
+    expect(emptyReport.rhythm.longestStreak).toEqual({ days: 0, start: null, end: null });
+    expect(emptyReport.rhythm.currentStreak).toBe(0);
+    expect(emptyReport.rhythm.bestMonth).toBeNull();
+    expect(emptyReport.heatmap.counts).toHaveLength(366);
+    expect(emptyReport.power.score).toBe(0);
+  });
+
   it("finds best month, weekday, busiest day and a peak-hour persona", () => {
     const raw = rawWithActivity([
       { year: 2026, month: 10, day: 5, hour: 22, count: 4 }, // Monday

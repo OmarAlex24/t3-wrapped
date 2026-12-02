@@ -127,6 +127,12 @@ describe("share codec", () => {
     expectWrappedError(() => decodeShare("A".repeat(128 * 1024 + 1)), /too large/);
     const bomb = compressedJsonPayload({ v: 1, padding: "x".repeat(500_000) });
     expectWrappedError(() => decodeShare(bomb));
+    // Valid compact JSON padded with 300 KB of trailing spaces must also be rejected (not silently truncated).
+    const validCompact = JSON.stringify({ v: 1 }) + " ".repeat(300_000);
+    const trailingBomb = Buffer.from(deflateSync(new TextEncoder().encode(validCompact))).toString("base64url");
+    expectWrappedError(() => decodeShare(trailingBomb), /safety limit|corrupt/);
+    // Invalid base64url trailing single character (mod 4 === 1) must be rejected.
+    expectWrappedError(() => decodeShare("A"), /base64url/);
   });
 
   it("keeps cost out of the JSON and share payload when cost is hidden", () => {

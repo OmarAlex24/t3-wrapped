@@ -173,8 +173,13 @@ export function slotIndexForMs(ms: number): number {
   return Math.floor(ms / SLOT_MS);
 }
 
-/** Parses the SQL slot form `YYYY-MM-DDTHH:MM` as UTC. Returns null for malformed input. */
+/** Parses an integer UTC 15-minute slot index or the legacy `YYYY-MM-DDTHH:MM` form. Returns null if malformed. */
 export function slotIndexFromSqlSlot(slot: unknown): number | null {
+  if (typeof slot === "number") return Number.isSafeInteger(slot) ? slot : null;
+  if (typeof slot === "bigint") {
+    const asNumber = Number(slot);
+    return Number.isSafeInteger(asNumber) ? asNumber : null;
+  }
   if (typeof slot !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(slot)) return null;
   const ms = Date.parse(`${slot}:00.000Z`);
   if (!Number.isFinite(ms)) return null;

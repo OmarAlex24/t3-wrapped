@@ -12,23 +12,30 @@ export interface PowerInput {
 interface Component {
   key: "runs" | "activeDays" | "streak" | "subagents" | "tokens";
   value: number;
+  /** Values at or below this score nothing. */
+  floor: number;
+  /** The value that maxes the component out: an extreme year, not a typical one. */
   target: number;
   weight: number;
 }
 
 const COMPONENTS = (input: PowerInput): Component[] => [
-  { key: "runs", value: input.runs, target: 10_000, weight: 0.3 },
-  { key: "activeDays", value: input.activeDays, target: 250, weight: 0.2 },
-  { key: "streak", value: input.longestStreakDays, target: 30, weight: 0.15 },
-  { key: "subagents", value: input.subagents, target: 2_500, weight: 0.15 },
+  { key: "runs", value: input.runs, floor: 0, target: 25_000, weight: 0.3 },
+  { key: "activeDays", value: input.activeDays, floor: 0, target: 330, weight: 0.2 },
+  { key: "streak", value: input.longestStreakDays, floor: 0, target: 90, weight: 0.15 },
+  { key: "subagents", value: input.subagents, floor: 0, target: 10_000, weight: 0.15 },
   ...(input.tokens === null
     ? []
-    : [{ key: "tokens" as const, value: input.tokens, target: 1_000_000_000, weight: 0.2 }]),
+    : [{ key: "tokens" as const, value: input.tokens, floor: 1_000_000, target: 10_000_000_000, weight: 0.2 }]),
 ];
 
+// Log scale so the first hundred runs matter more than the last hundred; the exponent keeps a
+// handful of runs from already reading as a third of the way to the top.
 function strength(component: Component): number {
-  if (component.value <= 0) return 0;
-  return Math.min(1, Math.log1p(component.value) / Math.log1p(component.target));
+  if (component.value <= component.floor) return 0;
+  const floor = Math.log1p(component.floor);
+  const position = (Math.log1p(component.value) - floor) / (Math.log1p(component.target) - floor);
+  return Math.min(1, position) ** 1.5;
 }
 
 export function powerTier(score: number): string {

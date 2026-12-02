@@ -25,7 +25,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "vitest run",
     "demo": "node dist/cli.js --demo --out out",
-    "gen:demo": "tsx src/metrics/generate-demo.ts"
+    "gen:demo": "tsx src/metrics/generate-demo.ts",
+    "prepare": "npm run build"
   },
   "keywords": [
     "t3-code",
@@ -51,5 +52,11 @@
     "vite": "^8.4.0",
     "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^5.1.2"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OmarAlex24/t3-wrapped.git"
+  },
+  "homepage": "https://t3-wrapped.com",
+  "author": "Omar Espinosa"
 }

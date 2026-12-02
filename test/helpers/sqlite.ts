@@ -128,13 +128,18 @@ export function insertProviderTurn(
   turnId: string,
   threadId: string,
   startedAt: string,
-  tokenUsage: Record<string, number>,
+  tokenUsage?: Record<string, unknown>,
+  turnTokenUsage?: Record<string, unknown>,
+  ordinal = 1,
 ): void {
+  const payload: Record<string, unknown> = {};
+  if (tokenUsage !== undefined) payload.tokenUsage = tokenUsage;
+  if (turnTokenUsage !== undefined) payload.turnTokenUsage = turnTokenUsage;
   db.prepare(
     `INSERT INTO orchestration_v2_projection_provider_turns
      (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, started_at, payload_json)
-     VALUES (?, ?, ?, 'node', 1, 'completed', ?, ?)`,
-  ).run(turnId, threadId, `provider-${threadId}`, startedAt, JSON.stringify({ tokenUsage }));
+     VALUES (?, ?, ?, 'node', ?, 'completed', ?, ?)`,
+  ).run(turnId, threadId, `provider-${threadId}`, ordinal, startedAt, JSON.stringify(payload));
 }
 
 export function insertLegacyThread(

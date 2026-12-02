@@ -258,6 +258,14 @@ function Tokens({ data, showCost, font }: SlideProps) {
   const total = num(tokens?.total);
   const hit = Math.min(1, num(tokens?.cacheHitRate));
   const cost = showCost ? data.cost : null;
+  const split = [
+    { label: "Cached input", value: num(tokens?.cached) },
+    { label: "Fresh input", value: num(tokens?.uncachedInput) },
+    { label: "Cache writes", value: num(tokens?.cacheCreation) },
+    { label: "Output", value: num(tokens?.output) },
+    // Reasoning is already inside output, so it reads as a part, not a fifth total.
+    { label: "of which reasoning", value: num(tokens?.reasoning) },
+  ].filter((row) => row.value > 0);
   return (
     <div className="slide__body">
       <p className="eyebrow rise" style={d(0)}>
@@ -272,6 +280,16 @@ function Tokens({ data, showCost, font }: SlideProps) {
       <p className="lede rise" style={d(3)}>
         tokens: <strong>{formatCompact(num(tokens?.input))}</strong> in, <strong>{formatCompact(num(tokens?.output))}</strong> out.
       </p>
+      {split.length > 1 ? (
+        <dl className="split">
+          {split.map((row, i) => (
+            <div className="split__row rise" style={d(4 + i)} key={row.label}>
+              <dt>{row.label}</dt>
+              <dd>{formatCompact(row.value)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
       <div className="slide__fill" />
       {num(tokens?.input) > 0 ? (
         <div className="meter rise" style={d(4)}>

@@ -708,7 +708,7 @@ function squareLayout(ctx: Ctx): string {
   const col = (CW - gap * 3) / 4;
   const out: string[] = [];
   out.push(header(ctx, { x: M, y: 52, w: CW, h: 150 }, 150, 76));
-  const r1 = { y: 230, h: 384 };
+  const r1 = { y: 230, h: 412 };
   out.push(
     bigTile(ctx, { x: M, y: r1.y, w: col * 2 + gap, h: r1.h }, theme.tiles[0], ctx.model.runs, (a) => monthBars(ctx, a, theme.tiles[0]), 104 * s),
   );
@@ -722,12 +722,12 @@ function squareLayout(ctx: Ctx): string {
       150 * s,
     ),
   );
-  const r2 = { y: r1.y + r1.h + gap, h: 196 };
+  const r2 = { y: r1.y + r1.h + gap, h: 204 };
   out.push(smallTile(ctx, { x: M, y: r2.y, w: col, h: r2.h }, theme.tiles[2], ctx.model.bestMonth, false));
   out.push(smallTile(ctx, { x: M + col + gap, y: r2.y, w: col, h: r2.h }, theme.tiles[3], ctx.model.orange, false));
   out.push(smallTile(ctx, { x: M + (col + gap) * 2, y: r2.y, w: col, h: r2.h }, theme.tiles[4], ctx.model.cobalt, true));
   out.push(powerTile(ctx, { x: M + (col + gap) * 3, y: r2.y, w: col, h: r2.h }));
-  const r3 = { y: r2.y + r2.h + gap, h: 210 };
+  const r3 = { y: r2.y + r2.h + gap, h: 190 };
   out.push(modelsTile(ctx, { x: M, y: r3.y, w: col * 2 + gap, h: r3.h }, true));
   out.push(heatmapTile(ctx, { x: M + (col + gap) * 2, y: r3.y, w: col * 2 + gap, h: r3.h }));
   out.push(footer(ctx, { x: M, y: 1200 - 48 - 44, w: CW, h: 44 }));

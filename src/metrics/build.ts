@@ -82,23 +82,35 @@ function hourPersona(hour: number): string {
   return "Prime Time Builder";
 }
 
-interface SlotActivity {
-  slot: number;
+interface ZonedSlotActivity {
   count: number;
+  date: LocalDate;
+  month: number;
+  weekday: number;
+  hour: number;
 }
 
-function sortedSlots(raw: RawAggregates): SlotActivity[] {
+function zonedSlots(raw: RawAggregates, timezone: string): ZonedSlotActivity[] {
   return Object.entries(raw.activitySlots)
     .map(([slot, count]) => ({ slot: Number(slot), count: finiteCount(count) }))
     .filter((entry) => Number.isSafeInteger(entry.slot) && entry.count > 0)
-    .toSorted((a, b) => a.slot - b.slot);
+    .toSorted((a, b) => a.slot - b.slot)
+    .map((entry) => {
+      const parts = zonedPartsForSlot(entry.slot, timezone);
+      return {
+        count: entry.count,
+        date: parts.date,
+        month: parts.month,
+        weekday: parts.weekday,
+        hour: parts.hour,
+      };
+    });
 }
 
-function dayCounts(slots: readonly SlotActivity[], timezone: string): Map<LocalDate, number> {
+function dayCounts(slots: readonly ZonedSlotActivity[]): Map<LocalDate, number> {
   const days = new Map<LocalDate, number>();
   for (const entry of slots) {
-    const parts = zonedPartsForSlot(entry.slot, timezone);
-    days.set(parts.date, (days.get(parts.date) ?? 0) + entry.count);
+    days.set(entry.date, (days.get(entry.date) ?? 0) + entry.count);
   }
   return days;
 }
@@ -137,19 +149,17 @@ function streaks(activeDates: readonly LocalDate[], periodEnd: LocalDate) {
 }
 
 function buildRhythm(
-  slots: readonly SlotActivity[],
+  slots: readonly ZonedSlotActivity[],
   days: ReadonlyMap<LocalDate, number>,
-  timezone: string,
   periodEnd: LocalDate,
 ): WrappedRhythm {
   const months = Array.from({ length: 12 }, () => 0);
   const weekdays = Array.from({ length: 7 }, () => 0);
   const hours = Array.from({ length: 24 }, () => 0);
   for (const entry of slots) {
-    const parts = zonedPartsForSlot(entry.slot, timezone);
-    months[parts.month - 1]! += entry.count;
-    weekdays[parts.weekday]! += entry.count;
-    hours[parts.hour]! += entry.count;
+    months[entry.month - 1]! += entry.count;
+    weekdays[entry.weekday]! += entry.count;
+    hours[entry.hour]! += entry.count;
   }
 
   const total = slots.reduce((sum, entry) => sum + entry.count, 0);
@@ -286,17 +296,18 @@ function buildProviders(raw: RawAggregates): ProviderShare[] {
 function buildProjects(raw: RawAggregates, redacted: boolean): { projects: WrappedProject[]; activeProjects: number } {
   const grouped = new Map<string, { name: string; runs: number; threads: number }>();
   const activeProjectKeys = new Set<string>();
+  const useThreads = raw.stateDb === "legacy";
   for (const [projectKey, stats] of Object.entries(raw.projects)) {
-    if (stats.runs <= 0) continue;
+    if ((useThreads ? stats.threads : stats.runs) <= 0) continue;
     const trimmedTitle = stats.title.trim();
-    // Titles are only available for top projects. Use them to recognize the same project across
-    // machines where possible; otherwise fall back to the machine-scoped project id.
-    activeProjectKeys.add(trimmedTitle.length > 0 ? `title:${trimmedTitle}` : `id:${projectKey}`);
+    // Combine same-named projects across machines, but keep distinct untitled projects separate.
+    const groupKey = trimmedTitle.length > 0 ? `title:${trimmedTitle}` : `id:${projectKey}`;
+    activeProjectKeys.add(groupKey);
     const title = capString(trimmedTitle.length === 0 ? "Untitled Project" : trimmedTitle, 64);
-    const entry = grouped.get(title) ?? { name: title, runs: 0, threads: 0 };
+    const entry = grouped.get(groupKey) ?? { name: title, runs: 0, threads: 0 };
     entry.runs += Math.round(stats.runs);
     entry.threads += Math.round(stats.threads);
-    grouped.set(title, entry);
+    grouped.set(groupKey, entry);
   }
   const sorted = [...grouped.values()].toSorted(
     (a, b) => b.runs - a.runs || b.threads - a.threads || a.name.localeCompare(b.name),
@@ -318,16 +329,16 @@ function minDate(a: LocalDate, b: LocalDate): LocalDate {
 /** Pure report construction from merged raw aggregates. */
 export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): WrappedData {
   const today = todayInZone(options.nowMs, options.timezone);
-  const slots = sortedSlots(raw);
-  const days = dayCounts(slots, options.timezone);
-  const activeDates = [...days.keys()].toSorted();
+  const allSlots = zonedSlots(raw, options.timezone);
 
   let period;
   let heatmapStart: LocalDate;
   let heatmapLength: number;
+  let slots: ZonedSlotActivity[];
   if (options.allTime) {
-    const first = activeDates[0] ?? today;
-    const latest = activeDates.at(-1) ?? today;
+    slots = allSlots.filter((entry) => entry.date <= today);
+    const first = slots[0]?.date ?? today;
+    const latest = slots.at(-1)?.date ?? today;
     period = {
       allTime: true,
       year: Number(latest.slice(0, 4)),
@@ -342,11 +353,13 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
     const endOfYear = `${options.year}-12-31`;
     const end = minDate(endOfYear, today);
     period = { allTime: false, year: options.year, label: String(options.year), start, end };
+    slots = allSlots.filter((entry) => entry.date >= start && entry.date <= end);
     heatmapStart = start;
     heatmapLength = daysInYear(options.year);
   }
 
-  const rhythm = buildRhythm(slots, days, options.timezone, period.end);
+  const days = dayCounts(slots);
+  const rhythm = buildRhythm(slots, days, period.end);
   const heatmap = buildHeatmap(days, heatmapStart, heatmapLength);
   const projectResult = buildProjects(raw, options.projectsRedacted === true);
 

@@ -590,6 +590,25 @@ body.standalone #root {
   font-weight: 800;
 }
 
+.split {
+  display: flex;
+  flex-direction: column;
+  margin: 3cqw 0 0;
+}
+.split__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 1.9cqw 0;
+  border-top: 1.5px solid color-mix(in srgb, currentColor 22%, transparent);
+  font-size: max(13px, 4cqw);
+}
+.split__row dd {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: var(--display-weight);
+  font-size: 5.6cqw;
+}
 .meter {
   display: flex;
   flex-direction: column;

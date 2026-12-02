@@ -1,18 +1,85 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 
-import {
-  isoUtc,
-  slotIndexFromSqlSlot,
-  type ScanWindow,
-} from "../core/time";
+import { isoUtc, slotIndexFromSqlSlot, type ScanWindow } from "../core/time";
 import { addNumber, emptyRawAggregates, zeroTokenTotals, type RawAggregates } from "../metrics/raw";
 
 const V2_DATABASE = "statev2.sqlite";
 const LEGACY_DATABASE = "state.sqlite";
+const SQLITE_BUSY_TIMEOUT_MS = 5000;
+const SQLITE_READONLY_CANTINIT = 1544;
+const SQLITE_BUSY_CODES = new Set([5, 261, 517]);
+const SQLITE_CORRUPT = 11;
+const SQLITE_CANTOPEN = 14;
+const SQLITE_NOTADB = 26;
 
-/** Opens a state database strictly read-only. The dynamic import gives old Node versions a clean error. */
+export interface ScanDatabaseOptions {
+  /** Skip the fallback `provider_turns` token query when a usage cache is already loaded. */
+  includeProviderTurnTokens?: boolean;
+}
+
+function sqliteErrorCode(error: unknown): number | null {
+  if (typeof error !== "object" || error === null) return null;
+  const errcode = (error as { errcode?: unknown }).errcode;
+  return typeof errcode === "number" ? errcode : null;
+}
+
+function formatSqliteError(path: string, error: unknown): string {
+  const code = sqliteErrorCode(error);
+  if (code !== null && SQLITE_BUSY_CODES.has(code)) {
+    return `Could not read ${path}: database is busy or locked by another process.`;
+  }
+  if (code === SQLITE_CANTOPEN) {
+    return existsSync(path)
+      ? `Could not open ${path}: file or directory permissions prevent reading the database or its WAL.`
+      : `Could not open ${path}: file is missing or not readable.`;
+  }
+  if (code === SQLITE_NOTADB) {
+    return `Could not read ${path}: file is not a valid SQLite database.`;
+  }
+  if (code === SQLITE_CORRUPT) {
+    return `Could not read ${path}: database file appears corrupted.`;
+  }
+  if (code === SQLITE_READONLY_CANTINIT) {
+    return `Could not open ${path}: directory is read-only and a non-empty WAL file is present.`;
+  }
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const firstLine = rawMessage.split(/\r?\n/, 1)[0]?.trim() || "unknown SQLite error";
+  return `Could not open ${path} read-only: ${firstLine}.`;
+}
+
+function isWalAbsentOrEmpty(dbPath: string): boolean {
+  const walPath = `${dbPath}-wal`;
+  if (!existsSync(walPath)) return true;
+  try {
+    return statSync(walPath).size === 0;
+  } catch {
+    return false;
+  }
+}
+
+function openAndProbe(
+  sqlite: typeof import("node:sqlite"),
+  target: string,
+): DatabaseSync {
+  const db = new sqlite.DatabaseSync(target, { readOnly: true, timeout: SQLITE_BUSY_TIMEOUT_MS });
+  try {
+    db.exec("PRAGMA query_only = ON");
+    db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get();
+    return db;
+  } catch (error) {
+    try {
+      db.close();
+    } catch {
+      // Ignore close failures while reporting the original open error.
+    }
+    throw error;
+  }
+}
+
+/** Opens a state database strictly read-only. Falls back to `immutable=1` only on errcode 1544 with no active WAL. */
 export async function openReadOnlyDatabase(path: string): Promise<DatabaseSync> {
   let sqlite: typeof import("node:sqlite");
   try {
@@ -20,13 +87,20 @@ export async function openReadOnlyDatabase(path: string): Promise<DatabaseSync> 
     const moduleName = ["node", "sqlite"].join(":");
     sqlite = (await import(moduleName)) as typeof import("node:sqlite");
   } catch {
-    throw new Error("Node 22.13 or newer is required to read T3 Code state (node:sqlite unavailable)");
+    throw new Error("Node 22.13 or newer is required to read T3 Code state (node:sqlite unavailable).");
   }
   try {
-    return new sqlite.DatabaseSync(path, { readOnly: true });
+    return openAndProbe(sqlite, path);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not open ${path} read-only: ${message}`);
+    if (sqliteErrorCode(error) === SQLITE_READONLY_CANTINIT && isWalAbsentOrEmpty(path)) {
+      try {
+        const immutableUri = `${pathToFileURL(resolve(path)).href}?immutable=1`;
+        return openAndProbe(sqlite, immutableUri);
+      } catch (retryError) {
+        throw new Error(formatSqliteError(path, retryError));
+      }
+    }
+    throw new Error(formatSqliteError(path, error));
   }
 }
 
@@ -56,8 +130,8 @@ function stringValue(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function utcSlotExpression(column: string): string {
-  return `substr(${column}, 1, 14) || printf('%02d', (CAST(substr(${column}, 15, 2) AS INTEGER) / 15) * 15)`;
+function integerSlotExpression(column: string): string {
+  return `CAST(unixepoch(${column}) AS INTEGER) / 900`;
 }
 
 function timeWhere(columnExpression: string, window: ScanWindow): { sql: string; params: string[] } {
@@ -66,9 +140,12 @@ function timeWhere(columnExpression: string, window: ScanWindow): { sql: string;
   if (window.startMs !== null) {
     clauses.push(`${columnExpression} >= ?`);
     params.push(isoUtc(window.startMs));
+  } else {
+    clauses.push(`${columnExpression} >= '1970-01-01'`);
   }
   clauses.push(`${columnExpression} < ?`);
   params.push(isoUtc(window.endExclusiveMs));
+  clauses.push(`unixepoch(${columnExpression}) IS NOT NULL`);
   return { sql: clauses.join(" AND "), params };
 }
 
@@ -94,23 +171,27 @@ function fillProjectTitles(db: DatabaseSync, raw: RawAggregates): void {
   const projectsTable = "projection_projects";
   const columns = tableColumns(db, projectsTable);
   if (!hasColumns(columns, ["project_id", "title"])) return;
-  const wanted = Object.entries(raw.projects)
-    .toSorted(([, a], [, b]) => b.runs - a.runs || b.threads - a.threads)
-    .slice(0, 5)
+  const missing = Object.entries(raw.projects)
+    .filter(([, stats]) => stats.title.length === 0)
     .map(([projectId]) => projectId);
-  if (wanted.length === 0) return;
-  const placeholders = wanted.map(() => "?").join(", ");
-  const sql = `
-    SELECT project_id, title
-    FROM projection_projects
-    WHERE project_id IN (${placeholders})
-    GROUP BY project_id, title
-  `;
-  for (const row of db.prepare(sql).iterate(...wanted)) {
-    const projectId = stringValue(row.project_id);
-    const title = stringValue(row.title);
-    const project = raw.projects[projectId];
-    if (project !== undefined) project.title = title;
+  if (missing.length === 0) return;
+
+  const chunkSize = 500;
+  for (let start = 0; start < missing.length; start += chunkSize) {
+    const chunk = missing.slice(start, start + chunkSize);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const sql = `
+      SELECT project_id, title
+      FROM projection_projects
+      WHERE project_id IN (${placeholders})
+      GROUP BY project_id, title
+    `;
+    for (const row of db.prepare(sql).iterate(...chunk)) {
+      const projectId = stringValue(row.project_id);
+      const title = stringValue(row.title);
+      const project = raw.projects[projectId];
+      if (project !== undefined && title.length > 0) project.title = title;
+    }
   }
 }
 
@@ -135,7 +216,7 @@ function countDistinctPullRequests(db: DatabaseSync, window: ScanWindow): number
   const row = db
     .prepare(
       `SELECT COUNT(*) AS count FROM (
-         SELECT host, repository, number
+         SELECT 1
          FROM projection_thread_pull_requests
          WHERE ${where.sql}
          GROUP BY host, repository, number
@@ -145,56 +226,174 @@ function countDistinctPullRequests(db: DatabaseSync, window: ScanWindow): number
   return Math.round(numberValue(row?.count));
 }
 
-function scanV2(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): void {
-  raw.stateDb = "v2";
+function scanProviderTurnTokens(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): void {
+  const turnsTable = "orchestration_v2_projection_provider_turns";
+  const turnColumns = tableColumns(db, turnsTable);
+  if (
+    !hasColumns(turnColumns, ["payload_json"]) ||
+    (!turnColumns.has("started_at") && !turnColumns.has("completed_at"))
+  ) {
+    return;
+  }
+
+  const timeExpression =
+    turnColumns.has("started_at") && turnColumns.has("completed_at")
+      ? "COALESCE(started_at, completed_at)"
+      : turnColumns.has("started_at")
+        ? "started_at"
+        : "completed_at";
+  const where = timeWhere(timeExpression, window);
+  const hasTurnUsage =
+    "(json_extract(payload_json, '$.turnTokenUsage.inputTokens') IS NOT NULL OR json_extract(payload_json, '$.turnTokenUsage.outputTokens') IS NOT NULL)";
+
+  // Prefer cumulative `turnTokenUsage` (including disjoint `otherUsage` for native subagents and
+  // compaction) and fall back to context-snapshot `tokenUsage` only for turns lacking `turnTokenUsage`.
+  const sql = `
+    SELECT
+      COUNT(*) AS turns,
+      COALESCE(SUM(CASE
+        WHEN ${hasTurnUsage} THEN
+          MAX(0, COALESCE(json_extract(payload_json, '$.turnTokenUsage.inputTokens'), 0))
+          + MAX(0, COALESCE(json_extract(payload_json, '$.turnTokenUsage.otherUsage.inputTokens'), 0))
+        ELSE MAX(0, COALESCE(json_extract(payload_json, '$.tokenUsage.inputTokens'), 0))
+      END), 0) AS input,
+      COALESCE(SUM(CASE
+        WHEN ${hasTurnUsage} THEN MAX(0, COALESCE(json_extract(payload_json, '$.turnTokenUsage.cachedInputTokens'), 0))
+        ELSE MAX(0, COALESCE(json_extract(payload_json, '$.tokenUsage.cachedInputTokens'), 0))
+      END), 0) AS cached,
+      COALESCE(SUM(CASE
+        WHEN ${hasTurnUsage} THEN MAX(0, COALESCE(json_extract(payload_json, '$.turnTokenUsage.cacheCreationTokens'), 0))
+        ELSE 0
+      END), 0) AS cache_creation,
+      COALESCE(SUM(CASE
+        WHEN ${hasTurnUsage} THEN
+          MAX(0, COALESCE(json_extract(payload_json, '$.turnTokenUsage.outputTokens'), 0))
+          + MAX(0, COALESCE(json_extract(payload_json, '$.turnTokenUsage.otherUsage.outputTokens'), 0))
+        ELSE MAX(0, COALESCE(json_extract(payload_json, '$.tokenUsage.outputTokens'), 0))
+      END), 0) AS output,
+      COALESCE(SUM(CASE
+        WHEN ${hasTurnUsage} THEN MAX(0, COALESCE(json_extract(payload_json, '$.turnTokenUsage.reasoningTokens'), 0))
+        ELSE MAX(0, COALESCE(json_extract(payload_json, '$.tokenUsage.reasoningOutputTokens'), 0))
+      END), 0) AS reasoning
+    FROM ${quoteIdentifier(turnsTable)}
+    WHERE ${where.sql}
+      AND (instr(payload_json, '"turnTokenUsage"') > 0 OR instr(payload_json, '"tokenUsage"') > 0)
+      AND json_valid(payload_json)
+      AND (${hasTurnUsage} OR json_extract(payload_json, '$.tokenUsage') IS NOT NULL)
+  `;
+  const row = db.prepare(sql).get(...where.params);
+  if (numberValue(row?.turns) > 0) {
+    const input = numberValue(row?.input);
+    const cached = Math.min(numberValue(row?.cached), input);
+    const cacheCreation = Math.min(numberValue(row?.cache_creation), Math.max(0, input - cached));
+    const output = numberValue(row?.output);
+    const totals = zeroTokenTotals();
+    totals.input = input;
+    totals.uncachedInput = Math.max(0, input - cached - cacheCreation);
+    totals.cached = cached;
+    totals.cacheCreation = cacheCreation;
+    totals.output = output;
+    totals.reasoning = Math.min(numberValue(row?.reasoning), output);
+    raw.providerTurnTokens = totals;
+  }
+}
+
+function scanV2(
+  db: DatabaseSync,
+  raw: RawAggregates,
+  window: ScanWindow,
+  options: ScanDatabaseOptions,
+): void {
   const runsTable = "orchestration_v2_projection_runs";
   const threadsTable = "orchestration_v2_projection_threads";
   const messagesTable = "orchestration_v2_projection_messages";
   const subagentsTable = "orchestration_v2_projection_subagents";
   const checkpointsTable = "orchestration_v2_projection_checkpoints";
-  const turnsTable = "orchestration_v2_projection_provider_turns";
+  const projectsTable = "projection_projects";
 
   const runColumns = tableColumns(db, runsTable);
   const threadColumns = tableColumns(db, threadsTable);
+  const projectColumns = tableColumns(db, projectsTable);
   const canJoinThreads =
     runColumns.has("thread_id") && hasColumns(threadColumns, ["thread_id", "project_id"]);
+  const canJoinProjects = hasColumns(projectColumns, ["project_id", "title"]);
+
   if (runColumns.has("requested_at")) {
-    const where = timeWhere("r.requested_at", window);
-    const projectExpression = canJoinThreads ? "COALESCE(t.project_id, '')" : "''";
-    const providerExpression = runColumns.has("provider") ? "COALESCE(r.provider, '')" : "''";
-    const instanceExpression = runColumns.has("provider_instance_id")
-      ? "COALESCE(r.provider_instance_id, '')"
-      : "''";
-    const modelExpression = runColumns.has("payload_json")
-      ? "CASE WHEN json_valid(r.payload_json) THEN json_extract(r.payload_json, '$.modelSelection.model') END"
-      : "NULL";
-    const join = canJoinThreads
-      ? `LEFT JOIN ${quoteIdentifier(threadsTable)} t ON t.thread_id = r.thread_id`
-      : "";
-    const sql = `
-      SELECT
-        ${utcSlotExpression("r.requested_at")} AS slot,
-        ${projectExpression} AS project_id,
-        ${providerExpression} AS provider,
-        ${instanceExpression} AS provider_instance_id,
-        COALESCE(${modelExpression}, '') AS model,
-        COUNT(*) AS count
-      FROM ${quoteIdentifier(runsTable)} r
-      ${join}
+    const where = timeWhere("requested_at", window);
+
+    // Pass 1: UTC 15-minute integer slots (at most ~35k rows/year) and total run count.
+    const slotSql = `
+      SELECT ${integerSlotExpression("requested_at")} AS slot, COUNT(*) AS count
+      FROM ${quoteIdentifier(runsTable)}
       WHERE ${where.sql}
-      GROUP BY 1, 2, 3, 4, 5
+      GROUP BY 1
     `;
-    for (const row of db.prepare(sql).iterate(...where.params)) {
+    for (const row of db.prepare(slotSql).iterate(...where.params)) {
       const count = Math.round(numberValue(row.count));
       if (count <= 0) continue;
       raw.counters.runs += count;
       addSlotCount(raw, row.slot, count);
-      const projectId = stringValue(row.project_id);
-      if (projectId.length > 0) ensureProject(raw, projectId).runs += count;
+    }
+
+    // Pass 2: provider x model (tens of rows); the only pass that calls json_extract on runs.
+    const providerExpression = runColumns.has("provider") ? "COALESCE(provider, '')" : "''";
+    const instanceExpression = runColumns.has("provider_instance_id")
+      ? "COALESCE(provider_instance_id, '')"
+      : "''";
+    const modelExpression = runColumns.has("payload_json")
+      ? "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.modelSelection.model') END"
+      : "NULL";
+    const modelSql = `
+      SELECT
+        ${providerExpression} AS provider,
+        ${instanceExpression} AS provider_instance_id,
+        COALESCE(${modelExpression}, '') AS model,
+        COUNT(*) AS count
+      FROM ${quoteIdentifier(runsTable)}
+      WHERE ${where.sql}
+      GROUP BY 1, 2, 3
+    `;
+    for (const row of db.prepare(modelSql).iterate(...where.params)) {
+      const count = Math.round(numberValue(row.count));
+      if (count <= 0) continue;
       const provider = stringValue(row.provider_instance_id) || stringValue(row.provider);
       if (provider.length > 0) addNumber(raw.providerRuns, provider, count);
       const model = stringValue(row.model);
       if (model.length > 0) addNumber(raw.modelRuns, model, count);
+    }
+
+    // Pass 3: runs per project via +thread_id pre-aggregation (suppresses thread_ordinal_idx trap).
+    if (canJoinThreads) {
+      const titleSelect = canJoinProjects ? "COALESCE(p.title, '')" : "''";
+      const projectJoin = canJoinProjects
+        ? `LEFT JOIN ${quoteIdentifier(projectsTable)} p ON p.project_id = t.project_id`
+        : "";
+      const projectSql = `
+        WITH per_thread AS (
+          SELECT thread_id, COUNT(*) AS runs
+          FROM ${quoteIdentifier(runsTable)}
+          WHERE ${where.sql}
+          GROUP BY +thread_id
+        )
+        SELECT
+          COALESCE(t.project_id, '') AS project_id,
+          ${titleSelect} AS title,
+          SUM(pt.runs) AS runs
+        FROM per_thread pt
+        JOIN ${quoteIdentifier(threadsTable)} t ON t.thread_id = pt.thread_id
+        ${projectJoin}
+        GROUP BY 1, 2
+      `;
+      for (const row of db.prepare(projectSql).iterate(...where.params)) {
+        const runs = Math.round(numberValue(row.runs));
+        if (runs <= 0) continue;
+        const projectId = stringValue(row.project_id);
+        if (projectId.length === 0) continue;
+        const project = ensureProject(raw, projectId);
+        project.runs += runs;
+        const title = stringValue(row.title);
+        if (title.length > 0 && project.title.length === 0) project.title = title;
+      }
     }
   }
 
@@ -217,23 +416,36 @@ function scanV2(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): void 
 
   const messageColumns = tableColumns(db, messagesTable);
   if (hasColumns(messageColumns, ["role", "created_at"])) {
-    const where = timeWhere("created_at", window);
-    const sql = `
-      SELECT role, COUNT(*) AS count
-      FROM ${quoteIdentifier(messagesTable)}
-      WHERE ${where.sql} AND role IN ('user', 'assistant')
-      GROUP BY role
-    `;
-    for (const row of db.prepare(sql).iterate(...where.params)) {
-      const count = Math.round(numberValue(row.count));
-      if (row.role === "user") raw.counters.userMessages += count;
-      if (row.role === "assistant") raw.counters.assistantMessages += count;
-    }
+    // Trade-off for covering-index speed: user messages are windowed by updated_at (partial index
+    // latest_user_idx) and rare system rows are folded into assistant = max(0, total - user).
+    const totalWhere = timeWhere("created_at", window);
+    const totalRow = db
+      .prepare(`SELECT COUNT(*) AS count FROM ${quoteIdentifier(messagesTable)} WHERE ${totalWhere.sql}`)
+      .get(...totalWhere.params);
+    const totalMessages = Math.round(numberValue(totalRow?.count));
+
+    const userTimeColumn = messageColumns.has("updated_at") ? "updated_at" : "created_at";
+    const userWhere = timeWhere(userTimeColumn, window);
+    const userRow = db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM ${quoteIdentifier(messagesTable)} WHERE role = 'user' AND ${userWhere.sql}`,
+      )
+      .get(...userWhere.params);
+    const userMessages = Math.round(numberValue(userRow?.count));
+
+    raw.counters.userMessages += userMessages;
+    raw.counters.assistantMessages += Math.max(0, totalMessages - userMessages);
   }
 
   const subagentColumns = tableColumns(db, subagentsTable);
-  if (hasColumns(subagentColumns, ["started_at"])) {
-    raw.counters.subagents += countByTimestamp(db, subagentsTable, "started_at", window);
+  if (subagentColumns.has("started_at") || subagentColumns.has("updated_at")) {
+    const subagentTime =
+      subagentColumns.has("started_at") && subagentColumns.has("updated_at")
+        ? "COALESCE(started_at, updated_at)"
+        : subagentColumns.has("started_at")
+          ? "started_at"
+          : "updated_at";
+    raw.counters.subagents += countByTimestamp(db, subagentsTable, subagentTime, window);
   }
   const checkpointColumns = tableColumns(db, checkpointsTable);
   if (hasColumns(checkpointColumns, ["captured_at"])) {
@@ -241,49 +453,15 @@ function scanV2(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): void 
   }
   raw.counters.pullRequests += countDistinctPullRequests(db, window);
 
-  const turnColumns = tableColumns(db, turnsTable);
-  if (hasColumns(turnColumns, ["payload_json"]) && (turnColumns.has("started_at") || turnColumns.has("completed_at"))) {
-    const timeExpression =
-      turnColumns.has("started_at") && turnColumns.has("completed_at")
-        ? "COALESCE(started_at, completed_at)"
-        : turnColumns.has("started_at")
-          ? "started_at"
-          : "completed_at";
-    const where = timeWhere(timeExpression, window);
-    const sql = `
-      SELECT
-        COUNT(*) AS turns,
-        COALESCE(SUM(COALESCE(json_extract(usage, '$.inputTokens'), 0)), 0) AS input,
-        COALESCE(SUM(COALESCE(json_extract(usage, '$.cachedInputTokens'), 0)), 0) AS cached,
-        COALESCE(SUM(COALESCE(json_extract(usage, '$.outputTokens'), 0)), 0) AS output,
-        COALESCE(SUM(COALESCE(json_extract(usage, '$.reasoningOutputTokens'), 0)), 0) AS reasoning
-      FROM (
-        SELECT
-          CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.tokenUsage') END AS usage
-        FROM ${quoteIdentifier(turnsTable)}
-        WHERE ${where.sql}
-      )
-    `;
-    const row = db.prepare(sql).get(...where.params);
-    if (numberValue(row?.turns) > 0) {
-      const input = numberValue(row?.input);
-      const cached = Math.min(numberValue(row?.cached), input);
-      const output = numberValue(row?.output);
-      const totals = zeroTokenTotals();
-      totals.input = input;
-      totals.uncachedInput = Math.max(0, input - cached);
-      totals.cached = cached;
-      totals.output = output;
-      totals.reasoning = Math.min(numberValue(row?.reasoning), output);
-      raw.providerTurnTokens = totals;
-    }
+  if (options.includeProviderTurnTokens !== false) {
+    scanProviderTurnTokens(db, raw, window);
   }
 
   fillProjectTitles(db, raw);
+  raw.stateDb = "v2";
 }
 
 function scanLegacy(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): void {
-  raw.stateDb = "legacy";
   const threadsTable = "projection_threads";
   const messagesTable = "projection_thread_messages";
   const threadColumns = tableColumns(db, threadsTable);
@@ -308,7 +486,7 @@ function scanLegacy(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): v
   if (hasColumns(messageColumns, ["role", "created_at"])) {
     const where = timeWhere("created_at", window);
     const sql = `
-      SELECT role, ${utcSlotExpression("created_at")} AS slot, COUNT(*) AS count
+      SELECT role, ${integerSlotExpression("created_at")} AS slot, COUNT(*) AS count
       FROM ${quoteIdentifier(messagesTable)}
       WHERE ${where.sql} AND role IN ('user', 'assistant')
       GROUP BY role, slot
@@ -324,6 +502,7 @@ function scanLegacy(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): v
   }
   raw.counters.pullRequests += countDistinctPullRequests(db, window);
   fillProjectTitles(db, raw);
+  raw.stateDb = "legacy";
 }
 
 /** Scans whichever state database exists in one data directory, degrading cleanly when tables are absent. */
@@ -331,6 +510,7 @@ export async function scanStateDatabase(
   dataDir: string,
   window: ScanWindow,
   raw: RawAggregates = emptyRawAggregates(),
+  options: ScanDatabaseOptions = {},
 ): Promise<RawAggregates> {
   const v2Path = join(dataDir, V2_DATABASE);
   const legacyPath = join(dataDir, LEGACY_DATABASE);
@@ -338,10 +518,13 @@ export async function scanStateDatabase(
   const useLegacy = !useV2 && existsSync(legacyPath);
   if (!useV2 && !useLegacy) return raw;
 
-  const db = await openReadOnlyDatabase(useV2 ? v2Path : legacyPath);
+  const dbPath = useV2 ? v2Path : legacyPath;
+  const db = await openReadOnlyDatabase(dbPath);
   try {
-    if (useV2) scanV2(db, raw, window);
+    if (useV2) scanV2(db, raw, window, options);
     else if (useLegacy) scanLegacy(db, raw, window);
+  } catch (error) {
+    throw new Error(formatSqliteError(dbPath, error));
   } finally {
     db.close();
   }

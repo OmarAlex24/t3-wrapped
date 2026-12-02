@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -6,7 +6,7 @@ import type { WrappedData } from "../src/contract";
 import { parseCliOptions, run, slugifyHandle, type CliDeps } from "../src/cli";
 import { decodeShare } from "../src/core/share";
 import { emptyRawAggregates } from "../src/metrics/raw";
-import { tempDir } from "./helpers/sqlite";
+import { createV2Database, insertProject, insertRun, insertThread, tempDir } from "./helpers/sqlite";
 
 function harness(extra: Partial<CliDeps> = {}) {
   const state = { stdout: "", stderr: "" };
@@ -179,6 +179,41 @@ describe("CLI execution", () => {
     });
     expect(code).toBe(0);
     expect(opened.endsWith("t3-wrapped-2026.html")).toBe(true);
+  });
+
+  it("rejects a future year, handles a year with no data, and reports empty or corrupt data dirs cleanly", async () => {
+    const future = await invoke(["--demo", "--year", "2027", "--out", "out"]);
+    expect(future.code).toBe(2);
+    expect(future.stderr).toMatch(/future year 2027/i);
+
+    // Real empty data dir on disk -> friendly non-zero exit
+    const emptyDir = tempDir();
+    const missing = await invoke(["--data-dir", emptyDir, "--out", "out"]);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("No T3 Code data found");
+
+    // Corrupt SQLite file only -> surfaces readable one-sentence reason without stack trace
+    const corruptDir = tempDir();
+    writeFileSync(join(corruptDir, "statev2.sqlite"), "not sqlite");
+    const corrupt = await invoke(["--data-dir", corruptDir, "--out", "out"]);
+    expect(corrupt.code).toBe(1);
+    expect(corrupt.stderr).toMatch(/not a valid SQLite database/i);
+    expect(corrupt.stderr).not.toContain("    at ");
+
+    // Year with no data in an otherwise populated database
+    const dataDir = tempDir();
+    const db = await createV2Database(dataDir);
+    insertProject(db, "p1", "atlas");
+    insertThread(db, "t1", "p1", "2026-06-01T00:00:00.000Z");
+    insertRun(db, "r1", "t1", "2026-06-01T12:00:00.000Z");
+    db.close();
+    const emptyYear = await invoke(["--data-dir", dataDir, "--year", "2024", "--tz", "UTC", "--out", "out"]);
+    expect(emptyYear.code).toBe(0);
+    const emptyData = JSON.parse(
+      readFileSync(join(emptyYear.deps.cwd!, "out", "t3-wrapped-2024.json"), "utf8"),
+    ) as WrappedData;
+    expect(emptyData.activity.runs).toBe(0);
+    expect(emptyData.heatmap.counts).toHaveLength(366);
   });
 
   it("loads an explicit avatar and validates the handle", async () => {

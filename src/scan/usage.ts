@@ -1,20 +1,25 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { normalizeModelId } from "../core/names";
 import { slotIndexForMs, type ScanWindow } from "../core/time";
 import { addNumber, zeroTokenTotals, type RawAggregates } from "../metrics/raw";
 
-const MAX_USAGE_CACHE_BYTES = 480 * 1024 * 1024;
+const MAX_USAGE_CACHE_BYTES = 512 * 1024 * 1024;
 const PROVIDERS = new Set(["claude", "codex", "grok", "cursor", "opencode", "antigravity", "pi", "muse"]);
+const FIRST_PARTY_PROVIDERS = new Set([
+  "anthropic",
+  "deepseek",
+  "gemini",
+  "meta",
+  "mistral",
+  "openai",
+  "xai",
+]);
+const UNPRICEABLE_MODELS = new Set(["<synthetic>", "synthetic", "opus", "sonnet", "haiku", "fable"]);
 
-export interface UsageDedupeContext {
-  seen: Set<string>;
-}
-
-export function createUsageDedupeContext(): UsageDedupeContext {
-  return { seen: new Set() };
-}
+const NUMS_STRIDE = 8;
+const META_STRIDE = 6;
+const INITIAL_CAPACITY = 4096;
 
 interface TokenRates {
   input: number;
@@ -26,8 +31,8 @@ interface TokenRates {
 
 interface SpeedRates {
   standard: TokenRates;
-  fast: TokenRates;
-  ultrafast: TokenRates;
+  fast: TokenRates | null;
+  ultrafast: TokenRates | null;
 }
 
 interface ContextTier {
@@ -36,10 +41,64 @@ interface ContextTier {
 }
 
 interface ModelRate extends SpeedRates {
-  contextTiers: ContextTier[];
+  contextTiers: readonly ContextTier[];
 }
 
 type RateTable = ReadonlyMap<string, ModelRate>;
+
+export interface UsageDedupeContext {
+  /** Key -> slab entry index (>= 0), or -1 when the first copy fell outside the report window. */
+  seen: Map<string, number>;
+  count: number;
+  capacity: number;
+  /** Packed numeric tuples: uncached, cached, cacheCreation, output, reasoning, cache1h, calls, reportedCost (NaN=null). */
+  nums: Float64Array;
+  /** Packed identity tuples: slotIndex, modelId, rateModelId (-1=none), flags (speed | grok<<2), rateTableIdx, targetIdx. */
+  meta: Int32Array;
+  models: string[];
+  modelToId: Map<string, number>;
+  rateTables: RateTable[];
+  rateCaches: Map<number, ModelRate | null>[];
+  targets: RawAggregates[];
+}
+
+export function createUsageDedupeContext(): UsageDedupeContext {
+  return {
+    seen: new Map(),
+    count: 0,
+    capacity: 0,
+    nums: new Float64Array(0),
+    meta: new Int32Array(0),
+    models: [],
+    modelToId: new Map(),
+    rateTables: [],
+    rateCaches: [],
+    targets: [],
+  };
+}
+
+function ensureSlabCapacity(context: UsageDedupeContext): void {
+  if (context.count < context.capacity) return;
+  const nextCapacity = context.capacity === 0 ? INITIAL_CAPACITY : context.capacity * 2;
+  const nextNums = new Float64Array(nextCapacity * NUMS_STRIDE);
+  const nextMeta = new Int32Array(nextCapacity * META_STRIDE);
+  if (context.count > 0) {
+    nextNums.set(context.nums.subarray(0, context.count * NUMS_STRIDE));
+    nextMeta.set(context.meta.subarray(0, context.count * META_STRIDE));
+  }
+  context.nums = nextNums;
+  context.meta = nextMeta;
+  context.capacity = nextCapacity;
+}
+
+function internModel(context: UsageDedupeContext, model: string): number {
+  const existing = context.modelToId.get(model);
+  if (existing !== undefined) return existing;
+  const id = context.models.length;
+  context.models.push(model);
+  context.modelToId.set(model, id);
+  return id;
+}
 
 function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -98,9 +157,9 @@ function readSpeedRates(
     standard,
     fast:
       multiple === null
-        ? readRates(entry, `${suffix}_priority`, standard) ?? standard
+        ? readRates(entry, `${suffix}_priority`, standard)
         : scaleRates(standard, multiple),
-    ultrafast: readRates(entry, `${suffix}_ultrafast`, standard) ?? standard,
+    ultrafast: readRates(entry, `${suffix}_ultrafast`, standard),
   };
 }
 
@@ -124,8 +183,64 @@ function readContextTiers(entry: Readonly<Record<string, unknown>>, base: TokenR
     .toSorted((a, b) => b.thresholdTokens - a.thresholdTokens);
 }
 
+function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.input === b.input &&
+    a.output === b.output &&
+    a.cacheRead === b.cacheRead &&
+    a.cacheCreation === b.cacheCreation &&
+    a.cacheCreation1h === b.cacheCreation1h
+  );
+}
+
+function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
+  const fast = a.fast ?? b.fast;
+  const ultrafast = a.ultrafast ?? b.ultrafast;
+  if (
+    !sameTokenRates(a.standard, b.standard) ||
+    !sameTokenRates(fast, b.fast ?? fast) ||
+    !sameTokenRates(ultrafast, b.ultrafast ?? ultrafast)
+  ) {
+    return null;
+  }
+  return { standard: a.standard, fast, ultrafast };
+}
+
+function mergeContextTiers(
+  a: readonly ContextTier[],
+  b: readonly ContextTier[],
+): readonly ContextTier[] | null {
+  if (a.length === 0) return b;
+  if (b.length === 0) return a;
+  if (a.length !== b.length) return null;
+  const merged: ContextTier[] = [];
+  for (const [index, tier] of a.entries()) {
+    const other = b[index]!;
+    const rate = mergeSpeedRates(tier.rate, other.rate);
+    if (tier.thresholdTokens !== other.thresholdTokens || rate === null) return null;
+    merged.push({ thresholdTokens: tier.thresholdTokens, rate });
+  }
+  return merged;
+}
+
+function mergeAliasRate(a: ModelRate, b: ModelRate): ModelRate | null {
+  const speeds = mergeSpeedRates(a, b);
+  const contextTiers = mergeContextTiers(a.contextTiers, b.contextTiers);
+  return speeds === null || contextTiers === null ? null : { ...speeds, contextTiers };
+}
+
 function normalizeRateKey(model: string): string {
   return model.trim().toLowerCase();
+}
+
+function bareModelName(key: string): string {
+  const slash = key.lastIndexOf("/");
+  return slash === -1 ? key : key.slice(slash + 1);
+}
+
+function stripBracketSuffix(key: string): string {
+  return key.replace(/\[[^\]]*\]/g, "");
 }
 
 function parseRateTable(document: unknown): RateTable {
@@ -136,21 +251,36 @@ function parseRateTable(document: unknown): RateTable {
     const entry = raw as Record<string, unknown>;
     const standard = readRates(entry);
     if (standard === null) continue;
-    table.set(normalizeRateKey(name), {
+    const key = normalizeRateKey(name);
+    if (key.length === 0) continue;
+    table.set(key, {
       ...readSpeedRates(entry, standard),
       contextTiers: readContextTiers(entry, standard),
     });
   }
-  // LiteLLM often knows only the vendor-prefixed id. Add bare/normalized aliases without
-  // overwriting a more specific first-party entry.
-  for (const [key, rate] of [...table.entries()]) {
-    const aliases = new Set<string>();
-    const slash = key.lastIndexOf("/");
-    if (slash !== -1) aliases.add(key.slice(slash + 1));
-    aliases.add(normalizeModelId(key));
-    for (const alias of aliases) {
-      if (alias.length > 0 && !table.has(alias)) table.set(alias, rate);
+
+  // Match T3 Code's alias resolution: first-party prefixes win over resellers, and Bedrock's base
+  // `anthropic.` ID provides a bare alias while regional prefixes do not.
+  const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
+  for (const [key, rate] of table) {
+    const slash = key.indexOf("/");
+    const alias =
+      slash === -1
+        ? key.startsWith("anthropic.")
+          ? key.slice("anthropic.".length)
+          : key
+        : bareModelName(key);
+    if (alias.length === 0 || alias === key || table.has(alias)) continue;
+    const firstParty = slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
+    const held = aliasCandidates.get(alias);
+    if (held === undefined || (firstParty && !held.firstParty)) {
+      aliasCandidates.set(alias, { rate, firstParty });
+    } else if (held.rate !== null && firstParty === held.firstParty) {
+      aliasCandidates.set(alias, { rate: mergeAliasRate(held.rate, rate), firstParty });
     }
+  }
+  for (const [alias, { rate }] of aliasCandidates) {
+    if (rate !== null) table.set(alias, rate);
   }
   return table;
 }
@@ -169,28 +299,30 @@ function loadRates(dataDir: string, warnings: string[]): RateTable {
   }
 }
 
-function rateCandidates(model: string): string[] {
-  const candidates: string[] = [];
-  const add = (value: string) => {
-    const normalized = normalizeRateKey(value).replace(/\[[^\]]*\]/g, "");
-    if (normalized.length > 0 && !candidates.includes(normalized)) candidates.push(normalized);
-  };
-  add(model);
-  const slash = model.lastIndexOf("/");
-  if (slash !== -1) add(model.slice(slash + 1));
-  add(normalizeModelId(model));
-  return candidates;
-}
-
 export function lookupUsageRate(table: RateTable, model: string): ModelRate | null {
-  for (const candidate of rateCandidates(model)) {
-    const rate = table.get(candidate);
-    if (rate !== undefined) return rate;
-  }
-  return null;
+  const lower = normalizeRateKey(model);
+  const stripped = stripBracketSuffix(lower);
+  const bare = bareModelName(stripped);
+  if (bare.length === 0 || UNPRICEABLE_MODELS.has(bare)) return null;
+  return table.get(lower) ?? table.get(stripped) ?? table.get(bare) ?? null;
 }
 
-function selectCacheFile(dataDir: string): string | null {
+function cachedRateForModelId(
+  table: RateTable,
+  cache: Map<number, ModelRate | null>,
+  models: readonly string[],
+  modelId: number,
+): ModelRate | null {
+  if (modelId < 0) return null;
+  let rate = cache.get(modelId);
+  if (rate === undefined) {
+    rate = lookupUsageRate(table, models[modelId]!);
+    cache.set(modelId, rate);
+  }
+  return rate;
+}
+
+export function selectUsageCacheFile(dataDir: string): string | null {
   let entries: string[];
   try {
     entries = readdirSync(dataDir);
@@ -229,7 +361,98 @@ function ratesAt(
 ): TokenRates {
   const averagePrompt = promptTokens / Math.max(1, modelCalls);
   const tier = rate.contextTiers.find((contextTier) => averagePrompt > contextTier.thresholdTokens)?.rate;
-  return (tier ?? rate)[speed];
+  if (speed === "standard") return tier?.standard ?? rate.standard;
+  return tier?.[speed] ?? rate[speed] ?? tier?.standard ?? rate.standard;
+}
+
+function accumulateRecord(
+  raw: RawAggregates,
+  slotIndex: number,
+  model: string,
+  rate: ModelRate | null,
+  speedIndex: number,
+  uncachedInput: number,
+  cachedInput: number,
+  cacheCreation: number,
+  output: number,
+  reasoning: number,
+  cacheCreation1h: number,
+  modelCalls: number,
+  reportedCost: number,
+): void {
+  const tokens = raw.usageTokens ?? (raw.usageTokens = zeroTokenTotals());
+  const input = uncachedInput + cachedInput + cacheCreation;
+  const total = input + output;
+  tokens.input += input;
+  tokens.output += output;
+  tokens.uncachedInput += uncachedInput;
+  tokens.cached += cachedInput;
+  tokens.cacheCreation += cacheCreation;
+  // Reasoning is informational and already included in output; it is never added again.
+  tokens.reasoning += Math.min(reasoning, output);
+  addNumber(raw.usageTokenModels, model, total);
+  addNumber(raw.usageSlots, String(slotIndex), 1);
+
+  const selected =
+    rate === null ? null : ratesAt(rate, speedName(speedIndex), input, modelCalls);
+  if (!Number.isNaN(reportedCost)) {
+    raw.cost.estimatedUsd += reportedCost;
+    raw.cost.priced = true;
+  } else if (selected !== null) {
+    const oneHour = Math.min(cacheCreation1h, cacheCreation);
+    raw.cost.estimatedUsd +=
+      uncachedInput * selected.input +
+      cachedInput * selected.cacheRead +
+      (cacheCreation - oneHour) * selected.cacheCreation +
+      oneHour * selected.cacheCreation1h +
+      output * selected.output;
+    raw.cost.priced = true;
+  }
+  if (selected !== null) {
+    raw.cost.cacheSavingsUsd += Math.max(0, (selected.input - selected.cacheRead) * cachedInput);
+  }
+}
+
+/** Flushes all merged keyed records held in `context` into their originating `RawAggregates` and releases buffers. */
+export function flushUsageDedupe(context: UsageDedupeContext): void {
+  const { nums, meta, models, rateTables, rateCaches, targets, count } = context;
+  for (let i = 0; i < count; i += 1) {
+    const nOff = i * NUMS_STRIDE;
+    const mOff = i * META_STRIDE;
+    const slotIndex = meta[mOff]!;
+    const modelId = meta[mOff + 1]!;
+    const rateModelId = meta[mOff + 2]!;
+    const speedIndex = meta[mOff + 3]! & 0x3;
+    const rateTableIdx = meta[mOff + 4]!;
+    const targetIdx = meta[mOff + 5]!;
+
+    const rateTable = rateTables[rateTableIdx]!;
+    const rateCache = rateCaches[rateTableIdx]!;
+    const rate =
+      cachedRateForModelId(rateTable, rateCache, models, rateModelId) ??
+      cachedRateForModelId(rateTable, rateCache, models, modelId);
+
+    accumulateRecord(
+      targets[targetIdx]!,
+      slotIndex,
+      models[modelId]!,
+      rate,
+      speedIndex,
+      nums[nOff]!,
+      nums[nOff + 1]!,
+      nums[nOff + 2]!,
+      nums[nOff + 3]!,
+      nums[nOff + 4]!,
+      nums[nOff + 5]!,
+      nums[nOff + 6]!,
+      nums[nOff + 7]!,
+    );
+  }
+  context.seen.clear();
+  context.count = 0;
+  context.capacity = 0;
+  context.nums = new Float64Array(0);
+  context.meta = new Int32Array(0);
 }
 
 interface ParsedCache {
@@ -240,23 +463,34 @@ interface ParsedCache {
 }
 
 /**
- * Scans the highest-version usage cache. Rows are consumed directly as tuples: no per-record object graph is built.
- * Duplicate keys use the specified first-seen-wins rule, with the key set shared across files and data dirs.
+ * Scans the highest-version usage cache. Rows are consumed directly as tuples into compact typed
+ * slabs for keyed dedupe merging (max per channel, min for Grok; first copy's identity and window).
+ * Pass a shared `context` across multiple data directories and call `flushUsageDedupe(context)`
+ * once all directories are scanned; omitting `context` flushes immediately.
  */
 export function scanUsageCache(
   dataDir: string,
   window: ScanWindow,
   raw: RawAggregates,
-  context: UsageDedupeContext = createUsageDedupeContext(),
+  context?: UsageDedupeContext,
 ): boolean {
-  const cachePath = selectCacheFile(dataDir);
+  const cachePath = selectUsageCacheFile(dataDir);
   if (cachePath === null) return false;
 
-  const size = statSync(cachePath).size;
-  if (size > MAX_USAGE_CACHE_BYTES) {
-    throw new Error(
-      `Usage cache ${cachePath} is ${Math.ceil(size / 1024 / 1024)} MB; refusing to load files over 480 MB because of the V8 string limit`,
+  let size: number;
+  try {
+    size = statSync(cachePath).size;
+  } catch (error) {
+    raw.warnings.push(
+      `Ignoring unreadable usage cache ${cachePath}: ${error instanceof Error ? error.message : String(error)}`,
     );
+    return false;
+  }
+  if (size > MAX_USAGE_CACHE_BYTES) {
+    raw.warnings.push(
+      `Skipping usage cache ${cachePath} (${Math.ceil(size / 1024 / 1024)} MB exceeds the 512 MB safety limit).`,
+    );
+    return false;
   }
 
   let parsed: ParsedCache;
@@ -283,11 +517,28 @@ export function scanUsageCache(
     return false;
   }
 
+  const ownContext = context === undefined;
+  const ctx = context ?? createUsageDedupeContext();
+  const rates = loadRates(dataDir, raw.warnings);
+  const rateTableIdx = ctx.rateTables.length;
+  const rateCache = new Map<number, ModelRate | null>();
+  ctx.rateTables.push(rates);
+  ctx.rateCaches.push(rateCache);
+  const targetIdx = ctx.targets.length;
+  ctx.targets.push(raw);
+
   raw.hasUsageCache = true;
   raw.usageTokens ??= zeroTokenTotals();
-  const rates = loadRates(dataDir, raw.warnings);
   const models = parsed.models;
   const sessions = parsed.sessions;
+
+  // Map local interned model indexes to global context model ids once per cache file.
+  const localToGlobalModel = new Int32Array(models.length);
+  localToGlobalModel.fill(-1);
+  for (let i = 0; i < models.length; i += 1) {
+    const name = models[i];
+    if (typeof name === "string") localToGlobalModel[i] = internModel(ctx, name);
+  }
 
   for (const file of Object.values(parsed.files as Record<string, unknown>)) {
     if (typeof file !== "object" || file === null) continue;
@@ -295,6 +546,8 @@ export function scanUsageCache(
     if (typeof entry.p !== "string" || !PROVIDERS.has(entry.p)) continue;
     if (!Array.isArray(entry.r) || !Array.isArray(entry.t)) continue;
     const provider = entry.p;
+    const isGrok = provider === "grok";
+
     for (const records of [entry.r, entry.t] as const) {
       for (const row of records) {
         if (!Array.isArray(row) || row.length < 11 || row.length > 15) continue;
@@ -307,7 +560,7 @@ export function scanUsageCache(
           cacheCreation,
           output,
           reasoning,
-          dedupeKey,
+          rawDedupeKey,
           reportedCost,
           speedIndex,
           rateModelIndex,
@@ -324,7 +577,7 @@ export function scanUsageCache(
           !nonNegativeFinite(cacheCreation) ||
           !nonNegativeFinite(output) ||
           !nonNegativeFinite(reasoning) ||
-          (dedupeKey !== null && typeof dedupeKey !== "string") ||
+          (rawDedupeKey !== null && typeof rawDedupeKey !== "string") ||
           (reportedCost !== null && !nonNegativeFinite(reportedCost)) ||
           !Number.isSafeInteger(speedIndex) ||
           (speedIndex as number) < 0 ||
@@ -337,57 +590,116 @@ export function scanUsageCache(
           continue;
         }
 
-        const model = models[modelIndex];
-        if (typeof model !== "string") continue;
+        const globalModelId = localToGlobalModel[modelIndex]!;
+        if (globalModelId < 0) continue;
+        const model = ctx.models[globalModelId]!;
         if (provider === "claude" && model === "<synthetic>") continue;
-        if (window.startMs !== null && timestampMs < window.startMs) continue;
-        if (timestampMs >= window.endExclusiveMs) continue;
-        if (typeof dedupeKey === "string") {
-          if (context.seen.has(dedupeKey)) continue;
-          context.seen.add(dedupeKey);
+
+        const costNum = typeof reportedCost === "number" ? reportedCost : Number.NaN;
+        const calls = modelCalls as number;
+        const speed = speedIndex as number;
+        const globalRateModelId =
+          typeof rateModelIndex === "number" ? localToGlobalModel[rateModelIndex]! : -1;
+
+        if (typeof rawDedupeKey === "string") {
+          const dedupeKey =
+            isGrok &&
+            version < 17 &&
+            rawDedupeKey.endsWith(`:${model}`) &&
+            !rawDedupeKey.endsWith(`:${timestampMs}:${model}`)
+              ? `${rawDedupeKey.slice(0, -model.length)}${timestampMs}:${model}`
+              : rawDedupeKey;
+
+          const existingIdx = ctx.seen.get(dedupeKey);
+          if (existingIdx !== undefined) {
+            if (existingIdx === -1) continue;
+            const nOff = existingIdx * NUMS_STRIDE;
+            const nums = ctx.nums;
+            if (isGrok) {
+              if (uncachedInput < nums[nOff]!) nums[nOff] = uncachedInput;
+              if (cachedInput < nums[nOff + 1]!) nums[nOff + 1] = cachedInput;
+              if (cacheCreation < nums[nOff + 2]!) nums[nOff + 2] = cacheCreation;
+              if (output < nums[nOff + 3]!) nums[nOff + 3] = output;
+              if (reasoning < nums[nOff + 4]!) nums[nOff + 4] = reasoning;
+              if (cacheCreation1h < nums[nOff + 5]!) nums[nOff + 5] = cacheCreation1h;
+              if (calls < nums[nOff + 6]!) nums[nOff + 6] = calls;
+              const prevCost = nums[nOff + 7]!;
+              if (Number.isNaN(prevCost)) {
+                nums[nOff + 7] = costNum;
+              } else if (!Number.isNaN(costNum) && costNum < prevCost) {
+                nums[nOff + 7] = costNum;
+              }
+            } else {
+              if (uncachedInput > nums[nOff]!) nums[nOff] = uncachedInput;
+              if (cachedInput > nums[nOff + 1]!) nums[nOff + 1] = cachedInput;
+              if (cacheCreation > nums[nOff + 2]!) nums[nOff + 2] = cacheCreation;
+              if (output > nums[nOff + 3]!) nums[nOff + 3] = output;
+              if (reasoning > nums[nOff + 4]!) nums[nOff + 4] = reasoning;
+              if (cacheCreation1h > nums[nOff + 5]!) nums[nOff + 5] = cacheCreation1h;
+              if (calls > nums[nOff + 6]!) nums[nOff + 6] = calls;
+              const prevCost = nums[nOff + 7]!;
+              if (Number.isNaN(prevCost)) {
+                nums[nOff + 7] = costNum;
+              } else if (!Number.isNaN(costNum) && costNum > prevCost) {
+                nums[nOff + 7] = costNum;
+              }
+            }
+            continue;
+          }
+
+          if ((window.startMs !== null && timestampMs < window.startMs) || timestampMs >= window.endExclusiveMs) {
+            ctx.seen.set(dedupeKey, -1);
+            continue;
+          }
+
+          ensureSlabCapacity(ctx);
+          const idx = ctx.count++;
+          ctx.seen.set(dedupeKey, idx);
+          const nOff = idx * NUMS_STRIDE;
+          ctx.nums[nOff] = uncachedInput;
+          ctx.nums[nOff + 1] = cachedInput;
+          ctx.nums[nOff + 2] = cacheCreation;
+          ctx.nums[nOff + 3] = output;
+          ctx.nums[nOff + 4] = reasoning;
+          ctx.nums[nOff + 5] = cacheCreation1h;
+          ctx.nums[nOff + 6] = calls;
+          ctx.nums[nOff + 7] = costNum;
+
+          const mOff = idx * META_STRIDE;
+          ctx.meta[mOff] = slotIndexForMs(timestampMs);
+          ctx.meta[mOff + 1] = globalModelId;
+          ctx.meta[mOff + 2] = globalRateModelId;
+          ctx.meta[mOff + 3] = speed | (isGrok ? 4 : 0);
+          ctx.meta[mOff + 4] = rateTableIdx;
+          ctx.meta[mOff + 5] = targetIdx;
+          continue;
         }
 
-        const input = uncachedInput + cachedInput + cacheCreation;
-        const total = input + output;
-        raw.usageTokens.input += input;
-        raw.usageTokens.output += output;
-        raw.usageTokens.uncachedInput += uncachedInput;
-        raw.usageTokens.cached += cachedInput;
-        raw.usageTokens.cacheCreation += cacheCreation;
-        // Reasoning is informational and already included in output; it is never added again.
-        raw.usageTokens.reasoning += Math.min(reasoning, output);
-        addNumber(raw.usageTokenModels, model, total);
-        addNumber(raw.usageSlots, String(slotIndexForMs(timestampMs)), 1);
-
-        const rateModel =
-          typeof rateModelIndex === "number" && validIndex(rateModelIndex, models.length)
-            ? models[rateModelIndex]
-            : undefined;
+        if ((window.startMs !== null && timestampMs < window.startMs) || timestampMs >= window.endExclusiveMs) {
+          continue;
+        }
         const rate =
-          (typeof rateModel === "string" ? lookupUsageRate(rates, rateModel) : null) ??
-          lookupUsageRate(rates, model);
-        const selected =
-          rate === null
-            ? null
-            : ratesAt(rate, speedName(speedIndex as number), input, modelCalls as number);
-        if (typeof reportedCost === "number") {
-          raw.cost.estimatedUsd += reportedCost;
-          raw.cost.priced = true;
-        } else if (selected !== null) {
-          const oneHour = Math.min(cacheCreation1h, cacheCreation);
-          raw.cost.estimatedUsd +=
-            uncachedInput * selected.input +
-            cachedInput * selected.cacheRead +
-            (cacheCreation - oneHour) * selected.cacheCreation +
-            oneHour * selected.cacheCreation1h +
-            output * selected.output;
-          raw.cost.priced = true;
-        }
-        if (selected !== null) {
-          raw.cost.cacheSavingsUsd += Math.max(0, (selected.input - selected.cacheRead) * cachedInput);
-        }
+          cachedRateForModelId(rates, rateCache, ctx.models, globalRateModelId) ??
+          cachedRateForModelId(rates, rateCache, ctx.models, globalModelId);
+        accumulateRecord(
+          raw,
+          slotIndexForMs(timestampMs),
+          model,
+          rate,
+          speed,
+          uncachedInput,
+          cachedInput,
+          cacheCreation,
+          output,
+          reasoning,
+          cacheCreation1h,
+          calls,
+          costNum,
+        );
       }
     }
   }
+
+  if (ownContext) flushUsageDedupe(ctx);
   return true;
 }
