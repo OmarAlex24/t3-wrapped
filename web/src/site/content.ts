@@ -1,4 +1,4 @@
-import type { WrappedData } from "../../../src/contract";
+import { DEFAULT_CARD_OPTIONS, type ThemeId, type WrappedData } from "../../../src/contract";
 import demoGitJson from "../../../fixtures/demo-git-2026.json";
 import demoJson from "../../../fixtures/demo-2026.json";
 
@@ -12,6 +12,19 @@ export const DEMO: Record<PreviewMode, WrappedData> = {
   hybrid: demoJson as unknown as WrappedData,
   git: demoGitJson as unknown as WrappedData,
 };
+
+export interface Preview {
+  theme: ThemeId;
+  mode: PreviewMode;
+  hideCost: boolean;
+}
+
+export const DEFAULT_PREVIEW: Preview = { theme: DEFAULT_CARD_OPTIONS.theme, mode: "hybrid", hideCost: false };
+
+/** Whether this preview shows dollar figures: Git-only reports carry no cost at all. */
+export function previewShowsCost(preview: Preview): boolean {
+  return !preview.hideCost && DEMO[preview.mode].cost !== null;
+}
 
 /** GitHub's own limit, and the longest handle the CLI accepts. */
 const HANDLE_MAX = 39;
@@ -69,3 +82,29 @@ export const DEMO_STDOUT = [
 ] as const;
 
 export const DEMO_FILES = ["JSON: ./t3-wrapped-2026.json", "PNG:  ./t3-wrapped-2026.png", "HTML: ./t3-wrapped-2026.html"] as const;
+
+/**
+ * The landing page FAQ. `web/index.html` repeats it as FAQPage JSON-LD without the backticks, which
+ * mark code; `test/site-content.test.ts` fails when the two drift apart.
+ */
+export const FAQ = [
+  {
+    question: "What is T3 Wrapped?",
+    answer:
+      "T3 Wrapped is a free, open-source Year in Review for T3 Code. One command turns your local T3 Code history, token usage, agent ops and Git commits into an interactive story and a shareable card.",
+  },
+  {
+    question: "How do I generate my T3 Code Wrapped?",
+    answer: `Run \`${CLI_COMMAND}\` in a terminal with Node.js 22.13 or newer, or paste the prompt at the top of this page into any T3 Code thread and your agent runs it for you. It writes a PNG card, an offline HTML story and a JSON summary. Add \`--all-time\` to cover every year.`,
+  },
+  {
+    question: "Is T3 Wrapped official?",
+    answer:
+      "No. T3 Wrapped is an independent, unofficial open-source community project. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc., the makers of T3 Code.",
+  },
+  {
+    question: "Does anything leave my machine?",
+    answer:
+      "No. The CLI reads your T3 Code databases read-only and stays offline unless you pass \`--avatar github:<handle>\` to fetch your GitHub photo. Only aggregates reach the output, never prompts or code. This site has no backend or analytics, and share links keep the summary after the \`#\`, which browsers never send.",
+  },
+] as const;

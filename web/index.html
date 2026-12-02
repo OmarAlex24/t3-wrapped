@@ -5,17 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#000000" />
-    <title>t3-wrapped: your year in T3 Code, wrapped</title>
+    <!-- Paints black from the first byte, before the stylesheet or the app arrive. -->
+    <style>html,body{margin:0;background:#000;color:#f5f5f5;font-family:system-ui,-apple-system,sans-serif}</style>
+    <title>T3 Wrapped — Your Year in T3 Code, Wrapped (2026)</title>
     <meta
       name="description"
-      content="Unofficial Year in Review for T3 Code. One local command turns your T3 Code history and Git commits into an interactive story and a shareable card. Nothing is uploaded."
+      content="T3 Wrapped turns your local T3 Code history, token usage, agent ops, and Git commits into an interactive 2026 Year in Review story and shareable card. Unofficial, open-source, 100% local."
     />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <link rel="canonical" href="https://t3-wrapped.com/" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="t3-wrapped" />
+    <meta property="og:site_name" content="T3 Wrapped" />
     <meta property="og:url" content="https://t3-wrapped.com/" />
-    <meta property="og:title" content="Your year in T3 Code, wrapped." />
+    <meta property="og:title" content="T3 Wrapped — Your year in T3 Code, wrapped." />
     <meta
       property="og:description"
       content="Unofficial, 100% local Year in Review from your T3 Code history and Git commits. Try the live demo or run npx github:OmarAlex24/t3-wrapped --open."
@@ -23,15 +29,109 @@
     <meta property="og:image" content="https://t3-wrapped.com/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="A t3-wrapped 2026 card showing agent runs, commits, a streak, tokens and top models." />
+    <meta property="og:image:alt" content="A T3 Wrapped 2026 card showing agent runs, commits, a streak, tokens and top models." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Your year in T3 Code, wrapped." />
+    <meta name="twitter:title" content="T3 Wrapped — Your year in T3 Code, wrapped." />
     <meta name="twitter:description" content="Unofficial, 100% local Year in Review for T3 Code. Run npx github:OmarAlex24/t3-wrapped --open." />
     <meta name="twitter:image" content="https://t3-wrapped.com/og.png" />
+    <!-- Data, not script: CSP script-src never runs it. The FAQ mirrors web/src/site/content.ts. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://t3-wrapped.com/#website",
+            "name": "T3 Wrapped",
+            "alternateName": [
+              "t3-wrapped",
+              "T3 Code Wrapped"
+            ],
+            "url": "https://t3-wrapped.com/",
+            "inLanguage": "en"
+          },
+          {
+            "@type": ["SoftwareApplication", "SoftwareSourceCode"],
+            "@id": "https://t3-wrapped.com/#app",
+            "name": "T3 Wrapped",
+            "url": "https://t3-wrapped.com/",
+            "description": "An unofficial, open-source Year in Review for T3 Code. One local command turns your T3 Code history, token usage, agent ops and Git commits into an interactive story and a shareable card. Not affiliated with or endorsed by T3 Tools, Inc.",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "macOS, Linux, Windows",
+            "isAccessibleForFree": true,
+            "license": "https://opensource.org/licenses/MIT",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "codeRepository": "https://github.com/OmarAlex24/t3-wrapped",
+            "installUrl": "https://github.com/OmarAlex24/t3-wrapped",
+            "image": "https://t3-wrapped.com/og.png",
+            "author": {
+              "@type": "Person",
+              "name": "Omar Espinosa",
+              "url": "https://github.com/OmarAlex24"
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://t3-wrapped.com/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is T3 Wrapped?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "T3 Wrapped is a free, open-source Year in Review for T3 Code. One command turns your local T3 Code history, token usage, agent ops and Git commits into an interactive story and a shareable card."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I generate my T3 Code Wrapped?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Run npx github:OmarAlex24/t3-wrapped --open in a terminal with Node.js 22.13 or newer, or paste the prompt at the top of this page into any T3 Code thread and your agent runs it for you. It writes a PNG card, an offline HTML story and a JSON summary. Add --all-time to cover every year."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is T3 Wrapped official?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. T3 Wrapped is an independent, unofficial open-source community project. It is not affiliated with, endorsed by or maintained by T3 Tools, Inc., the makers of T3 Code."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does anything leave my machine?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. The CLI reads your T3 Code databases read-only and stays offline unless you pass --avatar github:<handle> to fetch your GitHub photo. Only aggregates reach the output, never prompts or code. This site has no backend or analytics, and share links keep the summary after the #, which browsers never send."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
-    <noscript><p style="padding: 24px; color: #fafafa; font-family: system-ui">t3-wrapped needs JavaScript to show the interactive story. Run <code>npx github:OmarAlex24/t3-wrapped --open</code> to make your card locally.</p></noscript>
+    <noscript>
+      <main style="max-width: 640px; margin: 0 auto; padding: 48px 24px; line-height: 1.6">
+        <h1>T3 Wrapped: your year in T3 Code, wrapped</h1>
+        <p>
+          T3 Wrapped is a free, open-source Year in Review for T3 Code. One local command turns your T3 Code history, token usage, agent ops and Git
+          commits into an interactive story and a shareable card. Nothing is uploaded.
+        </p>
+        <p>Run <code>npx github:OmarAlex24/t3-wrapped --open</code> with Node.js 22.13 or newer. The interactive demo on this page needs JavaScript.</p>
+        <p>
+          An unofficial, community-made project, not affiliated with or endorsed by T3 Tools, Inc. Source:
+          <a href="https://github.com/OmarAlex24/t3-wrapped" style="color: inherit">github.com/OmarAlex24/t3-wrapped</a>.
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>

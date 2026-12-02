@@ -1,4 +1,5 @@
 import { SITE_URL, type WrappedData } from "../contract";
+import { markBody } from "./mark";
 import { num, type CardModel } from "./model";
 import type { Theme } from "./themes";
 import { FONT_FACES, escapeXml, fitText, type FontKey } from "./text";
@@ -80,14 +81,9 @@ export function fitted(
   return { svg: text(fit.text, { ...spec, y, size: fit.size }), size: fit.size, width: fit.width };
 }
 
-/** The t3-wrapped mark on a 48-unit rounded square (rx 13): a W, and a ribbon wrapped over the top-right corner. */
-export const MARK_W = "M5.4 18H12.6L15.75 27.33 18.9 18H26.1L29.25 27.33 32.4 18H39.6L32.85 38H25.65L22.5 28.67 19.35 38H12.15Z";
-// Meets only the straight runs of the top and right edges, so it needs no clip to the corner arc.
-export const MARK_RIBBON = "M26 0H33L48 15V22Z";
-
-export function markSvg(x: number, y: number, size: number, paper = "#FFFFFF", ink = "#09090B", ribbon = ink): string {
+export function markSvg(x: number, y: number, size: number, duo?: { tile: string; glyph: string }): string {
   const k = size / 48;
-  return `<g transform="translate(${r(x)} ${r(y)}) scale(${r(k * 1000) / 1000})"><rect width="48" height="48" rx="13" fill="${paper}"/><path d="${MARK_W}" fill="${ink}"/><path d="${MARK_RIBBON}" fill="${ribbon}"/></g>`;
+  return `<g transform="translate(${r(x)} ${r(y)}) scale(${r(k * 1000) / 1000})">${markBody(duo)}</g>`;
 }
 
 interface HeatCell {

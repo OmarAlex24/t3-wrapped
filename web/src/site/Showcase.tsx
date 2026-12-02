@@ -1,17 +1,9 @@
-import { DEFAULT_CARD_OPTIONS, THEME_IDS, type ThemeId } from "../../../src/contract";
+import { THEME_IDS } from "../../../src/contract";
 import { buildCardModel, getTheme, type Theme } from "../../../src/render/index";
 import { cardDataUrl } from "../card-image";
 import { buildSlides } from "../story/slides";
-import { DEMO, type PreviewMode } from "./content";
+import { DEMO, previewShowsCost, type Preview, type PreviewMode } from "./content";
 import { ArrowRight } from "./icons";
-
-export interface Preview {
-  theme: ThemeId;
-  mode: PreviewMode;
-  hideCost: boolean;
-}
-
-export const DEFAULT_PREVIEW: Preview = { theme: DEFAULT_CARD_OPTIONS.theme, mode: "hybrid", hideCost: false };
 
 const MODES: { id: PreviewMode; label: string; note: string }[] = [
   { id: "hybrid", label: "T3 + Git", note: "Agent runs and commits" },
@@ -29,11 +21,6 @@ const FILES = [
   { name: "t3-wrapped-2026.html", what: "The story, works offline" },
   { name: "t3-wrapped-2026.json", what: "The summary behind both" },
 ];
-
-/** Whether this preview shows dollar figures: Git-only reports carry no cost at all. */
-export function previewShowsCost(preview: Preview): boolean {
-  return !preview.hideCost && DEMO[preview.mode].cost !== null;
-}
 
 // Each variant embeds its fonts, so a rendered card is ~200 KB of URL. There are at most sixteen.
 const rendered = new Map<string, string>();

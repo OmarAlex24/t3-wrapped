@@ -477,7 +477,7 @@ function footer(ctx: Ctx, box: Box): string {
   const { s, theme, model } = ctx;
   const icon = 44 * s;
   const cy = box.y + box.h / 2;
-  const out = [markSvg(box.x, cy - icon / 2, icon, "#FFFFFF", "#09090B")];
+  const out = [markSvg(box.x, cy - icon / 2, icon, { tile: theme.text, glyph: theme.bg })];
   out.push(
     text(SITE_HOST, {
       x: box.x + icon + 16 * s,

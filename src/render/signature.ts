@@ -59,7 +59,7 @@ function topBar(ctx: Ctx, box: Box): string {
   const size = 16 * s;
   const base = centred(cy, size);
   const widthOf = (value: string) => measureText(value, "mono800", size, TRACK * size);
-  const out = [markSvg(box.x, cy - icon / 2, icon, P.ink, P.paper, P.signal)];
+  const out = [markSvg(box.x, cy - icon / 2, icon)];
   const brandX = box.x + icon + 16 * s;
   out.push(text("T3 WRAPPED", { x: brandX, y: base, font: "mono800", size, fill: P.ink, tracking: TRACK }));
   const yearX = brandX + widthOf("T3 WRAPPED") + 12 * s;
@@ -458,7 +458,7 @@ function footer(ctx: Ctx, box: Box): string {
   const cy = box.y + box.h / 2;
   return [
     rule(box.x, box.y, box.w),
-    markSvg(box.x, cy - icon / 2 + 1, icon, P.ink, P.paper),
+    markSvg(box.x, cy - icon / 2 + 1, icon, { tile: P.ink, glyph: P.paper }),
     text(SITE_HOST, { x: box.x + icon + 14 * s, y: centred(cy + 1, 17 * s), font: "mono800", size: 17 * s, fill: P.ink }),
     text(`LOCAL-FIRST${SEP}WRAPPED ${model.yearLabel}`, { x: box.x + box.w, y: centred(cy + 1, 14 * s), font: "mono800", size: 14 * s, fill: P.graphite, anchor: "end", tracking: TRACK }),
   ].join("");

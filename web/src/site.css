@@ -210,9 +210,6 @@ html {
   font-weight: 500;
   letter-spacing: -0.02em;
 }
-.lp-brand svg {
-  border-radius: 6px;
-}
 .lp-nav-right {
   display: inline-flex;
   align-items: center;
@@ -572,6 +569,10 @@ html {
   /* The stage is nearly as dark as the page, so this edge is what defines the window. */
   box-shadow: 0 0 0 1px var(--border-strong);
   text-align: left;
+}
+/* Holds the loaded stage's desktop height while its chunk arrives, so nothing below it jumps. */
+.lp-stage-pending {
+  min-height: 704px;
 }
 .lp-stage-head {
   display: grid;
@@ -1135,6 +1136,80 @@ html {
   font-size: 12.5px;
 }
 
+/* ------------------------------------------------------------------ faq */
+
+.lp-faq {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+  align-items: start;
+  gap: 64px;
+}
+.lp-faq .lp-eyebrow {
+  margin-bottom: 14px;
+}
+.lp-faq-list {
+  border-top: 1px solid var(--border);
+}
+.lp-faq-item {
+  border-bottom: 1px solid var(--border);
+}
+.lp-faq-item summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 22px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.lp-faq-item summary::-webkit-details-marker {
+  display: none;
+}
+/* A plus drawn from two hairlines; it turns into a cross when the answer is open. */
+.lp-faq-item summary::after {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background:
+    linear-gradient(currentColor, currentColor) center / 100% 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat;
+  color: var(--fg-dim);
+  transition:
+    transform 0.2s ease,
+    color 0.2s ease;
+}
+.lp-faq-item[open] summary::after {
+  transform: rotate(45deg);
+  color: var(--fg);
+}
+.lp-faq-item h3 {
+  margin: 0;
+  color: var(--fg);
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+}
+.lp-faq-item summary:hover h3 {
+  color: #fff;
+}
+.lp-faq-item summary:hover::after {
+  color: var(--fg);
+}
+.lp-faq-item p {
+  max-width: 620px;
+  padding: 0 40px 24px 0;
+  color: var(--fg-muted);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.lp-faq-item code {
+  color: var(--fg);
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+
 /* ------------------------------------------------------------------ closing call and footer */
 
 .lp-cta {
@@ -1176,9 +1251,6 @@ html {
   gap: 10px;
   color: var(--fg-muted);
   font-size: 13px;
-}
-.lp-footer-brand svg {
-  border-radius: 5px;
 }
 .lp-footer-links {
   display: flex;
@@ -1245,6 +1317,10 @@ html {
   }
   .lp-pitch {
     order: -1;
+  }
+  .lp-faq {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
   }
   .lp-wide-br {
     display: none;

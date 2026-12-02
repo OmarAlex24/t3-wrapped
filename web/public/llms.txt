@@ -1,0 +1,28 @@
+# T3 Wrapped
+
+> T3 Wrapped (https://t3-wrapped.com/) is a free, open-source Year in Review for T3 Code users. One local command turns T3 Code history, token usage, agent ops and Git commits into an interactive story, a shareable PNG card and a JSON summary. It is an independent, unofficial community project, not affiliated with or endorsed by T3 Tools, Inc., the makers of T3 Code.
+
+## Run it
+
+- Command: `npx github:OmarAlex24/t3-wrapped --open` (Node.js 22.13 or newer).
+- Or paste this into any T3 Code thread and the agent runs it: "Generate my 2026 T3 Wrapped by running npx github:OmarAlex24/t3-wrapped --open --share-url and show me the PNG card and share link."
+- Output: `t3-wrapped-2026.png` (card), `t3-wrapped-2026.html` (offline story), `t3-wrapped-2026.json` (summary).
+- Useful flags: `--year <YYYY>`, `--all-time`, `--demo`, `--private`, `--no-cost`, `--share-url`, `--avatar github:<handle>`, `--data-dir <path>` (repeatable).
+
+## What it reads
+
+- T3 Code's local `statev2.sqlite` and legacy `state.sqlite`, read-only, with aggregate queries only.
+- The local usage-scan cache for token totals, cache hits and estimated cost.
+- Local Git repositories for commits, lines changed and languages, deduplicated by commit SHA across worktrees.
+- Claude and Codex session transcripts as a fallback when a database was wiped.
+
+## Privacy
+
+- Everything is computed on your machine. The CLI makes no network calls unless `--avatar github:<handle>` asks it to fetch a public GitHub photo.
+- Only aggregates reach the output, never prompts or code. `--private` also hides project names.
+- The website has no backend and no analytics. Share links keep the summary after the `#`, which browsers never send to a server.
+
+## Links
+
+- Site and live demo: https://t3-wrapped.com/
+- Source (MIT): https://github.com/OmarAlex24/t3-wrapped

@@ -355,4 +355,4 @@ export const DEFAULT_CARD_OPTIONS: CardOptions = {
 
 export const SITE_URL = "https://t3-wrapped.com/";
 export const DISCLAIMER =
-  "An unofficial, community-made Year in Review tool for T3 Code users. Not affiliated with Ping Labs / T3.";
+  "An unofficial, community-made Year in Review tool for T3 Code users. Not affiliated with or endorsed by T3 Tools, Inc.";

@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, Suspense, lazy, useEffect, useRef, useState, type CSSProperties } from "react";
 import { DISCLAIMER, type ThemeId, type WrappedData } from "../../src/contract";
 import { formatCompact, formatInt } from "../../src/core/format";
 import { decodeShare } from "../../src/core/share";
 import { Mark } from "./Mark";
-import { CLI_COMMAND, DEMO, DEMO_FILES, DEMO_STDOUT, REPO, REPO_URL } from "./site/content";
+import { CLI_COMMAND, DEFAULT_PREVIEW, DEMO, DEMO_FILES, DEMO_STDOUT, FAQ, REPO, REPO_URL, previewShowsCost, type Preview } from "./site/content";
 import { Alert, Dropzone, type Problem } from "./site/Dropzone";
 import { LaunchCard, PromptBar } from "./site/Launch";
 import { ArrowOut, Check, GitHubIcon, Play } from "./site/icons";
-import { DEFAULT_PREVIEW, Showcase, previewShowsCost, type Preview } from "./site/Showcase";
-import { Story } from "./story/Story";
+
+// The card renderer, its fonts and the story player load after first paint.
+const Showcase = lazy(() => import("./site/Showcase").then((module) => ({ default: module.Showcase })));
+const Story = lazy(() => import("./story/Story").then((module) => ({ default: module.Story })));
 
 type Source = "demo" | "file" | "link";
 
@@ -34,6 +36,11 @@ function readShareHash(): { data: WrappedData } | { error: Problem } | null {
   } catch {
     return { error: LINK_PROBLEM };
   }
+}
+
+/** Backtick spans in FAQ copy are code. */
+function withCode(text: string) {
+  return text.split("`").map((part, index) => (index % 2 ? <code key={index}>{part}</code> : <Fragment key={index}>{part}</Fragment>));
 }
 
 function clearShareHash() {
@@ -202,7 +209,9 @@ export function App() {
 
               {/* The rise wrapper is separate so the entrance transform never touches the stage layout. */}
               <div data-rise style={rise(460)}>
-                <Showcase preview={preview} onChange={setPreview} onPlay={openDemo} />
+                <Suspense fallback={<div className="lp-stage lp-stage-pending" />}>
+                  <Showcase preview={preview} onChange={setPreview} onPlay={openDemo} />
+                </Suspense>
               </div>
             </div>
           </section>
@@ -335,6 +344,25 @@ export function App() {
             </div>
           </section>
 
+          <section id="faq" className="lp-section">
+            <div className="lp-container lp-faq">
+              <div>
+                <p className="lp-eyebrow">FAQ</p>
+                <h2 className="lp-h2">Before you run it.</h2>
+              </div>
+              <div className="lp-faq-list">
+                {FAQ.map((item) => (
+                  <details key={item.question} className="lp-faq-item">
+                    <summary>
+                      <h3>{item.question}</h3>
+                    </summary>
+                    <p>{withCode(item.answer)}</p>
+                  </details>
+                ))}
+              </div>
+            </div>
+          </section>
+
           <section className="lp-section lp-cta">
             <div className="lp-container">
               <h2 className="lp-display lp-cta-title">Ready to see your year?</h2>
@@ -377,14 +405,16 @@ export function App() {
 
       {story ? (
         <div className="story-overlay" role="dialog" aria-modal="true" aria-label="Your Wrapped story">
-          <Story
-            key={story.id}
-            data={story.data}
-            initialTheme={story.theme}
-            initialShowCost={story.showCost}
-            closeLabel="Back to t3-wrapped.com"
-            onClose={close}
-          />
+          <Suspense fallback={null}>
+            <Story
+              key={story.id}
+              data={story.data}
+              initialTheme={story.theme}
+              initialShowCost={story.showCost}
+              closeLabel="Back to t3-wrapped.com"
+              onClose={close}
+            />
+          </Suspense>
         </div>
       ) : null}
     </>

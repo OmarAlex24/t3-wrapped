@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { formatTerminalSummary, parseCliOptions } from "../src/cli/index";
 import { loadAvatar } from "../src/render/node";
-import { CLI_COMMAND, DEMO, DEMO_FILES, DEMO_STDOUT, buildCommand, buildPrompt, sanitizeHandle } from "../web/src/site/content";
+import { markDocument } from "../src/render/mark";
+import { CLI_COMMAND, DEMO, DEMO_FILES, DEMO_STDOUT, FAQ, buildCommand, buildPrompt, sanitizeHandle } from "../web/src/site/content";
+
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 describe("the landing page's sample output", () => {
   it("is exactly what the CLI prints for the demo", () => {
@@ -104,5 +108,24 @@ describe("the landing page's command and prompt", () => {
     expect(parseCliOptions(argv(buildCommand("OmarAlex24")))).toMatchObject({ handle: "OmarAlex24", avatar: "github:OmarAlex24", open: true, shareUrl: false });
     expect(parseCliOptions(argv(buildPrompt("-rf")))).toMatchObject({ handle: "-rf", avatar: null, open: true, shareUrl: true });
     expect(parseCliOptions(argv(buildPrompt()))).toMatchObject({ handle: null, avatar: null, open: true, shareUrl: true });
+  });
+});
+
+describe("the site's structured data", () => {
+  it("answers the same FAQ the page shows", () => {
+    const json = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(read("web/index.html"))?.[1] ?? "";
+    const graph = (JSON.parse(json) as { "@graph": { "@type": string | string[]; mainEntity?: unknown }[] })["@graph"];
+    const faq = graph.find((node) => node["@type"] === "FAQPage");
+    expect(faq?.mainEntity).toEqual(
+      FAQ.map((item) => ({ "@type": "Question", name: item.question, acceptedAnswer: { "@type": "Answer", text: item.answer.replaceAll("`", "") } })),
+    );
+  });
+});
+
+describe("the mark's icon files", () => {
+  // `npx tsx web/scripts/brand-assets.ts` regenerates them, and the PNGs, from the renderer.
+  it("are drawn from the renderer's mark", () => {
+    expect(read("web/public/favicon.svg")).toBe(markDocument());
+    expect(read("web/story-template.html")).toContain(`<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(markDocument())}" />`);
   });
 });

@@ -2,7 +2,7 @@
 
 **Your year in T3 Code, wrapped.** One command turns your local T3 Code history and your local Git commits into a shareable card, an interactive story, and a small JSON summary.
 
-> An unofficial, community-made Year in Review tool for T3 Code users. Not affiliated with Ping Labs / T3.
+> An unofficial, community-made Year in Review tool for T3 Code users. Not affiliated with or endorsed by T3 Tools, Inc.
 
 <p align="center">
   <img src="docs/card-signature.png" alt="Example t3-wrapped card in the Signature theme, a printed datasheet on warm paper: agent runs charted by month, then numbered cells for agent time, shell commands, tokens, streak, autonomy and subagents, the model mix and a year of daily activity" width="360">
