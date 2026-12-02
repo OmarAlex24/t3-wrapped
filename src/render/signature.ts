@@ -59,7 +59,7 @@ function topBar(ctx: Ctx, box: Box): string {
   const size = 16 * s;
   const base = centred(cy, size);
   const widthOf = (value: string) => measureText(value, "mono800", size, TRACK * size);
-  const out = [markSvg(box.x, cy - icon / 2, icon, P.ink, P.paper)];
+  const out = [markSvg(box.x, cy - icon / 2, icon, P.ink, P.paper, P.signal)];
   const brandX = box.x + icon + 16 * s;
   out.push(text("T3 WRAPPED", { x: brandX, y: base, font: "mono800", size, fill: P.ink, tracking: TRACK }));
   const yearX = brandX + widthOf("T3 WRAPPED") + 12 * s;

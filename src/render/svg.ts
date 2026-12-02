@@ -80,10 +80,14 @@ export function fitted(
   return { svg: text(fit.text, { ...spec, y, size: fit.size }), size: fit.size, width: fit.width };
 }
 
-/** The t3-wrapped mark: a white rounded square holding a wrapped-parcel glyph. 48 units square. */
-export function markSvg(x: number, y: number, size: number, paper = "#FFFFFF", ink = "#09090B"): string {
+/** The t3-wrapped mark on a 48-unit rounded square (rx 13): a W, and a ribbon wrapped over the top-right corner. */
+export const MARK_W = "M5.4 18H12.6L15.75 27.33 18.9 18H26.1L29.25 27.33 32.4 18H39.6L32.85 38H25.65L22.5 28.67 19.35 38H12.15Z";
+// Meets only the straight runs of the top and right edges, so it needs no clip to the corner arc.
+export const MARK_RIBBON = "M26 0H33L48 15V22Z";
+
+export function markSvg(x: number, y: number, size: number, paper = "#FFFFFF", ink = "#09090B", ribbon = ink): string {
   const k = size / 48;
-  return `<g transform="translate(${r(x)} ${r(y)}) scale(${r(k * 1000) / 1000})"><rect width="48" height="48" rx="13" fill="${paper}"/><path d="M11 15a4 4 0 0 1 4-4h3v7h-7zM22 11h11a4 4 0 0 1 4 4v3H22zM11 22h7v15h-3a4 4 0 0 1-4-4zM22 22h15v11a4 4 0 0 1-4 4H22z" fill="${ink}"/></g>`;
+  return `<g transform="translate(${r(x)} ${r(y)}) scale(${r(k * 1000) / 1000})"><rect width="48" height="48" rx="13" fill="${paper}"/><path d="${MARK_W}" fill="${ink}"/><path d="${MARK_RIBBON}" fill="${ribbon}"/></g>`;
 }
 
 interface HeatCell {
