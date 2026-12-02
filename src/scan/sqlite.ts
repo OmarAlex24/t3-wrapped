@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -298,6 +298,33 @@ function scanProviderTurnTokens(db: DatabaseSync, raw: RawAggregates, window: Sc
   }
 }
 
+function addUserMessageSlotsWithMax(
+  db: DatabaseSync,
+  table: string,
+  window: ScanWindow,
+  target: Record<string, number>,
+): void {
+  const columns = tableColumns(db, table);
+  if (!hasColumns(columns, ["role", "created_at"])) return;
+  // A user message is written once, so updated_at equals created_at, and on the v2 table the
+  // partial user-message index covers updated_at: the query never touches the multi-gigabyte rows.
+  const timeColumn = columns.has("updated_at") ? "updated_at" : "created_at";
+  const where = timeWhere(timeColumn, window);
+  const sql = `
+    SELECT ${integerSlotExpression(timeColumn)} AS slot, COUNT(*) AS count
+    FROM ${quoteIdentifier(table)}
+    WHERE ${where.sql} AND role = 'user'
+    GROUP BY 1
+  `;
+  for (const row of db.prepare(sql).iterate(...where.params)) {
+    const count = Math.round(numberValue(row.count));
+    const slot = slotIndexFromSqlSlot(row.slot);
+    if (slot === null || count <= 0) continue;
+    const key = String(slot);
+    target[key] = Math.max(target[key] ?? 0, count);
+  }
+}
+
 function scanV2(
   db: DatabaseSync,
   raw: RawAggregates,
@@ -437,6 +464,10 @@ function scanV2(
     raw.counters.assistantMessages += Math.max(0, totalMessages - userMessages);
   }
 
+  // Migrated pre-orchestration-v2 history can survive in the v2 message table even on days
+  // that have no v2 runs. Keep it separate so report construction can apply day-level precedence.
+  addUserMessageSlotsWithMax(db, messagesTable, window, raw.preV2TurnSlots);
+
   const subagentColumns = tableColumns(db, subagentsTable);
   if (subagentColumns.has("started_at") || subagentColumns.has("updated_at")) {
     const subagentTime =
@@ -495,7 +526,10 @@ function scanLegacy(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): v
       const count = Math.round(numberValue(row.count));
       if (row.role === "user") {
         raw.counters.userMessages += count;
-        addSlotCount(raw, row.slot, count);
+        // Turns, not runs: when this directory is merged with a v2 one, days that have runs there
+        // must win instead of being added to.
+        const slot = slotIndexFromSqlSlot(row.slot);
+        if (slot !== null) addNumber(raw.preV2TurnSlots, String(slot), count);
       }
       if (row.role === "assistant") raw.counters.assistantMessages += count;
     }
@@ -528,5 +562,82 @@ export async function scanStateDatabase(
   } finally {
     db.close();
   }
+
+  // A migrated install often has both databases. The migrated rows may exist in both message
+  // tables, so their per-slot counts combine by max rather than addition; report construction
+  // uses them only on days without v2 runs.
+  if (useV2 && existsSync(legacyPath)) {
+    try {
+      const legacyDb = await openReadOnlyDatabase(legacyPath);
+      try {
+        addUserMessageSlotsWithMax(legacyDb, "projection_thread_messages", window, raw.preV2TurnSlots);
+      } finally {
+        legacyDb.close();
+      }
+    } catch (error) {
+      raw.warnings.push(formatSqliteError(legacyPath, error));
+    }
+  }
   return raw;
+}
+
+/** Reads project workspace roots for Git discovery only. These paths are never copied into raw or report data. */
+export async function scanWorkspaceRoots(
+  dataDirs: readonly string[],
+): Promise<{ roots: string[]; warnings: string[] }> {
+  const roots = new Set<string>();
+  const warnings: string[] = [];
+  const seenDirs = new Set<string>();
+  for (const dataDir of dataDirs) {
+    let canonicalDir: string;
+    try {
+      canonicalDir = realpathSync(dataDir);
+    } catch {
+      canonicalDir = resolve(dataDir);
+    }
+    if (seenDirs.has(canonicalDir)) continue;
+    seenDirs.add(canonicalDir);
+
+    const v2Path = join(dataDir, V2_DATABASE);
+    const legacyPath = join(dataDir, LEGACY_DATABASE);
+    const dbPath = existsSync(v2Path) ? v2Path : existsSync(legacyPath) ? legacyPath : null;
+    if (dbPath === null) continue;
+    let db: DatabaseSync;
+    try {
+      db = await openReadOnlyDatabase(dbPath);
+    } catch (error) {
+      warnings.push(error instanceof Error ? error.message : String(error));
+      continue;
+    }
+    try {
+      const columns = tableColumns(db, "projection_projects");
+      if (!columns.has("workspace_root")) continue;
+      for (const row of db
+        .prepare(
+          `SELECT DISTINCT workspace_root
+           FROM projection_projects
+           WHERE workspace_root IS NOT NULL AND workspace_root <> ''
+           LIMIT 10000`,
+        )
+        .iterate()) {
+        const root = stringValue(row.workspace_root);
+        if (root.length === 0) continue;
+        try {
+          if (!existsSync(root) || !statSync(root).isDirectory()) continue;
+          roots.add(realpathSync(root));
+        } catch {
+          try {
+            roots.add(resolve(root));
+          } catch {
+            // Ignore malformed paths from other machines or operating systems.
+          }
+        }
+      }
+    } catch (error) {
+      warnings.push(formatSqliteError(dbPath, error));
+    } finally {
+      db.close();
+    }
+  }
+  return { roots: [...roots].toSorted((a, b) => a.localeCompare(b)), warnings };
 }

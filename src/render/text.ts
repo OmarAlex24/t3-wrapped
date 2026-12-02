@@ -74,6 +74,19 @@ export function fitText(raw: string, options: FitOptions): FittedText {
   return { text: ELLIPSIS, size: minSize, width: widthAt(ELLIPSIS, minSize) };
 }
 
+/**
+ * Joins `segments` (highest priority first) on one line of at most `maxWidth` at `size`, dropping
+ * any segment that would not fit instead of shrinking or cutting a word. Always keeps the first.
+ */
+export function fitSegments(segments: string[], separator: string, font: FontKey, size: number, maxWidth: number): string {
+  const kept: string[] = [];
+  for (const segment of segments) {
+    const candidate = [...kept, segment].join(separator);
+    if (kept.length === 0 || measureText(cleanText(candidate), font, size) <= maxWidth) kept.push(segment);
+  }
+  return kept.join(separator);
+}
+
 const INVALID_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /** Drops characters that are invalid in XML and collapses whitespace runs. */

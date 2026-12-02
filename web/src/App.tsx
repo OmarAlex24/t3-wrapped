@@ -105,8 +105,8 @@ export function App() {
                 Your <span className="hl hl--0">Year</span> in <span className="hl hl--1">T3&nbsp;Code</span>, <span className="hl hl--4">Wrapped.</span>
               </h1>
               <p className="hero__lede">
-                Agent runs, streaks, subagent swarms, tokens and your ride-or-die models, turned into a story and a card worth posting. Computed
-                on your machine from your local T3 Code data.
+                Agent runs, commits, streaks, subagent swarms, tokens and your ride-or-die models, turned into a story and a card worth posting.
+                Computed on your machine from your local T3 Code data and Git history.
               </p>
               {error?.where === "link" ? <Alert problem={error} onDismiss={() => setError(null)} /> : null}
               <CopyCommand />
@@ -141,7 +141,7 @@ export function App() {
                 <span className="tile__num">01</span>
                 <h3>Run one command</h3>
                 <p>
-                  <code>{COMMAND}</code> reads your local T3 Code data, read-only. Nothing to sign into, nothing to install permanently.
+                  <code>{COMMAND}</code> reads your T3 Code data and Git history, read-only. Wiped <code>~/.t3/userdata</code>? Still works.
                 </p>
               </article>
               <article className="tile tile--1">
@@ -159,7 +159,7 @@ export function App() {
               <h3>What stays private</h3>
               <ul>
                 <li>
-                  <strong>Aggregates only.</strong> Counts, streaks and shares. Never message text, prompts, file paths or thread titles.
+                  <strong>Aggregates only.</strong> Counts, streaks and shares. Never message text, prompts, code, commit messages, file paths or thread titles.
                 </li>
                 <li>
                   <strong>Nothing leaves your machine</strong> unless you choose to share the card, the file or a link.
@@ -168,8 +168,12 @@ export function App() {
                   <strong>This site has no backend.</strong> Dropped files are read in your browser, and there are no analytics or trackers.
                 </li>
                 <li>
-                  <strong>Your call on the details.</strong> <code>--private</code> replaces project names, <code>--no-cost</code> removes every dollar
-                  figure.
+                  <strong>Your call on the details.</strong> <code>--private</code> replaces project and repo names, <code>--no-cost</code> removes
+                  every dollar figure.
+                </li>
+                <li>
+                  <strong>Git, on your terms.</strong> <code>--repos &lt;dir&gt;</code> picks where to look for repositories, <code>--no-git</code>{" "}
+                  leaves Git out entirely.
                 </li>
               </ul>
             </div>

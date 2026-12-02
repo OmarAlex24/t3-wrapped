@@ -95,6 +95,14 @@ export interface WrappedStreak {
 }
 
 export interface WrappedRhythm {
+  /**
+   * What `months`, `weekdays`, `hours`, `bestMonth`, `bestWeekday`, `peakHour` and `busiestDay`
+   * count. `"agent"` (the default when absent, as in v1 reports) is agent activity: T3 Code runs,
+   * plus pre-v2 user turns and provider usage on days without runs. `"commits"` means there was no
+   * agent activity at all, so these fields fall back to Git commits instead of reading as zeros.
+   * The streak fields always cover every source combined, like the heatmap.
+   */
+  unit?: "agent" | "commits";
   longestStreak: WrappedStreak;
   /**
    * Consecutive active days ending on `period.end` (or the day before it, so a streak is not
@@ -116,9 +124,16 @@ export interface WrappedRhythm {
 export interface WrappedHeatmap {
   /** Calendar day of `counts[0]`. Yearly reports start on January 1. */
   start: LocalDate;
-  /** Activity per day, one entry per calendar day (365 or 366 for a yearly report). */
+  /**
+   * Activity events per day across every source (agent activity plus Git commits), one entry per
+   * calendar day (365 or 366 for a yearly report).
+   */
   counts: number[];
-  /** Same length as `counts`: intensity 0 (none) to 4 (peak). */
+  /**
+   * Same length as `counts`: intensity 0 (none) to 4 (peak). Each source is ranked against its own
+   * active days and the day takes the strongest rank, so a heavy commit day and a heavy agent day
+   * both read as peak even though their raw counts differ by orders of magnitude.
+   */
   levels: number[];
   max: number;
 }
@@ -162,12 +177,52 @@ export interface WrappedPower {
   tagline: string;
 }
 
+export interface LanguageShare {
+  /** Display name, e.g. `"TypeScript"`. Never a file name or path. */
+  name: string;
+  /** Lines added plus deleted in files of this language. */
+  lines: number;
+  /** Fraction (0..1) of all counted lines, not just of the listed languages. */
+  share: number;
+}
+
+export interface WrappedGitRepo {
+  /** Repository directory basename, or `"Repo #1"`.. when `--private` is set. Never a path. */
+  name: string;
+  commits: number;
+}
+
+/**
+ * Local Git history for the period, by the report's author(s). Commits are counted once per
+ * 40-character SHA across every scanned repository, so worktrees, clones and forks never inflate
+ * the numbers. Merge commits, lockfiles, minified bundles and vendored output are excluded.
+ */
+export interface WrappedGit {
+  commits: number;
+  linesAdded: number;
+  linesDeleted: number;
+  /** Repositories with at least one counted commit. */
+  activeRepos: number;
+  /** Up to five entries, largest first. */
+  languages: LanguageShare[];
+  /** Up to five entries, most commits first. */
+  topRepos: WrappedGitRepo[];
+  /** Commits per calendar month, January first. Always 12 entries. */
+  months: number[];
+  /** Commits per weekday, Monday first. Always 7 entries. */
+  weekdays: number[];
+  /** Commits per local hour of day. Always 24 entries. */
+  hours: number[];
+  busiestDay: { date: LocalDate; count: number } | null;
+}
+
 export interface WrappedSources {
   /** Number of data directories merged. Zero for demo data. */
   machines: number;
   demo: boolean;
   stateDb: "v2" | "legacy" | "none";
-  tokenSource: "usage-cache" | "provider-turns" | "none";
+  /** `"transcripts"`: recovered from provider session logs because no T3 Code data was found. */
+  tokenSource: "usage-cache" | "provider-turns" | "transcripts" | "none";
 }
 
 export interface WrappedData {
@@ -191,6 +246,7 @@ export interface WrappedData {
     projectsRedacted: boolean;
   };
   sources: WrappedSources;
+  /** `runs` is T3 Code agent runs only. `activeDays` covers every source, like the heatmap. */
   activity: WrappedActivity;
   /** Top five projects by runs. */
   projects: WrappedProject[];
@@ -204,6 +260,11 @@ export interface WrappedData {
   /** Largest first. */
   providers: ProviderShare[];
   power: WrappedPower;
+  /**
+   * Absent in reports made before Git support, null or absent when Git scanning was skipped or
+   * found no commits. Every surface must treat a missing value the same as null.
+   */
+  git?: WrappedGit | null;
 }
 
 /** Options every card renderer accepts. */

@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -17,11 +17,12 @@ import {
 import { formatCompact, formatDayLabel, formatInt, formatPercent, formatUsd } from "../core/format";
 import { buildShareUrl } from "../core/share";
 import { assertValidTimeZone, todayInZone, utcWindowForLocalDates } from "../core/time";
+import { repositoryRootForCwd, scanGitRepositories } from "../git";
 import { buildWrapped } from "../metrics/build";
 import { buildDemoRaw } from "../metrics/demo";
 import type { RawAggregates } from "../metrics/raw";
 import { buildStoryHtml, loadAvatarBitmap, renderCardPng } from "../render/node";
-import { scanDataDirs } from "../scan";
+import { scanDataDirs, scanTranscripts, scanWorkspaceRoots } from "../scan";
 
 class CliError extends Error {
   constructor(
@@ -37,6 +38,11 @@ export interface CliOptions {
   allTime: boolean;
   timezone: string | null;
   dataDirs: string[];
+  repos: string[];
+  gitAuthors: string[];
+  allAuthors: boolean;
+  noGit: boolean;
+  noTranscripts: boolean;
   handle: string | null;
   avatar: string | null;
   theme: ThemeId;
@@ -85,6 +91,11 @@ export function parseCliOptions(argv: string[], home = process.env.HOME ?? "~"):
         "all-time": { type: "boolean", default: false },
         tz: { type: "string" },
         "data-dir": { type: "string", multiple: true },
+        repos: { type: "string", multiple: true },
+        "git-author": { type: "string", multiple: true },
+        "all-authors": { type: "boolean", default: false },
+        "no-git": { type: "boolean", default: false },
+        "no-transcripts": { type: "boolean", default: false },
         handle: { type: "string" },
         avatar: { type: "string" },
         theme: { type: "string", default: "neon" },
@@ -128,6 +139,11 @@ export function parseCliOptions(argv: string[], home = process.env.HOME ?? "~"):
     allTime,
     timezone,
     dataDirs: asStringList(values["data-dir"]).map((path) => expandHome(path, home)),
+    repos: asStringList(values.repos).map((path) => expandHome(path, home)),
+    gitAuthors: asStringList(values["git-author"]),
+    allAuthors: values["all-authors"] === true,
+    noGit: values["no-git"] === true,
+    noTranscripts: values["no-transcripts"] === true,
     handle: asString(values.handle)?.replace(/^@/, "") ?? null,
     avatar: asString(values.avatar) ?? null,
     theme: oneOf(asString(values.theme) ?? "neon", THEME_IDS, "--theme"),
@@ -195,6 +211,10 @@ export interface CliDeps {
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
   scanDataDirs?: typeof scanDataDirs;
+  scanWorkspaceRoots?: typeof scanWorkspaceRoots;
+  scanTranscripts?: typeof scanTranscripts;
+  scanGitRepositories?: typeof scanGitRepositories;
+  repositoryRootForCwd?: typeof repositoryRootForCwd;
   renderCardPng?: typeof renderCardPng;
   buildStoryHtml?: typeof buildStoryHtml;
   loadAvatarBitmap?: typeof loadAvatarBitmap;
@@ -216,11 +236,23 @@ function plural(count: number, singular: string, pluralForm = `${singular}s`): s
 
 /** Crisp terminal summary. Cost is omitted entirely when the report hides it. */
 export function formatTerminalSummary(data: WrappedData, color: boolean): string {
+  const git = data.git ?? null;
+  const topLanguage = git?.languages[0] ?? null;
+  const gitLine = git === null
+    ? null
+    : `${formatInt(git.commits)} ${git.commits === 1 ? "commit" : "commits"} across ${plural(git.activeRepos, "repo")} · +${formatCompact(git.linesAdded)} / -${formatCompact(git.linesDeleted)} lines${topLanguage === null ? "" : ` · Top language ${topLanguage.name} (${formatPercent(topLanguage.share)})`}`;
   const lines = [
     `${ansi("T3 Wrapped", "1;36", color)} ${ansi(data.period.label, "1", color)} — @${data.profile.handle}`,
     "",
-    `${plural(data.activity.runs, "agent run")} across ${plural(data.activity.threads, "thread")} · ${plural(data.activity.activeDays, "active day")}`,
   ];
+  if (gitLine !== null && data.activity.runs === 0) {
+    lines.push(`${gitLine} · ${plural(data.activity.activeDays, "active day")}`);
+  } else {
+    lines.push(
+      `${plural(data.activity.runs, "agent run")} across ${plural(data.activity.threads, "thread")} · ${plural(data.activity.activeDays, "active day")}`,
+    );
+    if (gitLine !== null) lines.push(gitLine);
+  }
   if (data.tokens !== null) {
     let tokenLine = `${formatCompact(data.tokens.total)} tokens · ${formatPercent(data.tokens.cacheHitRate)} cache hit`;
     if (data.cost !== null) {
@@ -269,12 +301,17 @@ Options:
   --all-time          Use all available history
   --tz <IANA>         Timezone for dates and rhythm stats
   --data-dir <path>   T3 data directory (repeatable; overrides T3_DATA_DIR)
+  --repos <path>      Git repository or parent directory (repeatable)
+  --git-author <pat>  Count only authors containing this text (repeatable)
+  --all-authors       Count Git commits from every author
+  --no-git            Disable local Git history scanning
+  --no-transcripts    Disable provider transcript fallback scanning
   --handle <@name>    Handle shown on the card (otherwise detected locally)
   --avatar <source>   Avatar image path or github:<user>
   --theme <name>      neon, obsidian or terminal (default: neon)
   --format <shape>    story or square (default: story)
   --no-cost           Hide all cost figures
-  --private           Redact project names
+  --private           Redact project and repository names
   --demo              Deterministic showcase data, no T3 install needed
   --out <dir>         Output directory (default: current directory)
   --share-url         Print a https://t3-wrapped.com/#data=... link
@@ -292,7 +329,7 @@ function errorMessage(error: unknown): string {
 export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
   const env = deps.env ?? process.env;
   const cwd = deps.cwd ?? process.cwd();
-  const home = deps.home ?? env.HOME ?? process.env.HOME ?? "~";
+  const home = deps.home ?? (env.HOME || homedir());
   const stdout = deps.stdout ?? ((text: string) => process.stdout.write(text));
   const stderr = deps.stderr ?? ((text: string) => process.stderr.write(text));
   const outLine = (text = "") => stdout(`${text}\n`);
@@ -355,14 +392,69 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
     } else {
       const scan = deps.scanDataDirs ?? scanDataDirs;
       raw = await scan(dataDirs, scanWindow);
-      if (raw.stateDb === "none" && !raw.hasUsageCache) {
-        if (raw.warnings.length > 0) {
-          for (const warning of raw.warnings.slice(1)) errLine(`warning: ${warning}`);
-          throw new CliError(raw.warnings[0]!);
+      const hasT3Files = raw.stateDb !== "none" || raw.hasUsageCache;
+      // Activity, not files: after a wipe T3 Code recreates an empty database, and that must not
+      // switch the fallbacks off. Transcripts are still never read next to usage-cache records,
+      // which come from those same transcripts.
+      const hasT3Activity =
+        raw.counters.runs > 0 ||
+        raw.counters.threads > 0 ||
+        raw.counters.userMessages > 0 ||
+        raw.usageTokens !== null ||
+        raw.providerTurnTokens !== null ||
+        Object.keys(raw.usageSlots).length > 0 ||
+        Object.keys(raw.preV2TurnSlots).length > 0;
+
+      if (!hasT3Activity && !options.noTranscripts) {
+        const scanTranscriptFiles = deps.scanTranscripts ?? scanTranscripts;
+        await scanTranscriptFiles(home, scanWindow, raw);
+      }
+
+      if (!options.noGit) {
+        const candidates: string[] = [];
+        // Only when a database was readable: a locked one already cost its busy timeout above.
+        if (raw.stateDb !== "none") {
+          const workspaceScan = deps.scanWorkspaceRoots ?? scanWorkspaceRoots;
+          const workspaces = await workspaceScan(dataDirs);
+          candidates.push(...workspaces.roots);
+          raw.warnings.push(...workspaces.warnings);
         }
-        throw new CliError(
-          `No T3 Code data found in ${dataDirs.join(", ")}. Try --demo or pass --data-dir <path>.`,
-        );
+        candidates.push(...options.repos.map((path) => resolve(cwd, path)));
+
+        if (!hasT3Activity && options.repos.length === 0) {
+          const rootForCwd = (deps.repositoryRootForCwd ?? repositoryRootForCwd)(cwd);
+          if (rootForCwd !== null && !candidates.includes(rootForCwd)) {
+            candidates.push(rootForCwd);
+            errLine(
+              "No T3 Code data found; scanning the Git repository containing the current directory. Pass --repos ~/Projects to include more repositories.",
+            );
+          }
+        }
+
+        if (candidates.length > 0) {
+          const scanGit = deps.scanGitRepositories ?? scanGitRepositories;
+          const gitResult = scanGit({
+            candidatePaths: candidates,
+            window: scanWindow,
+            authorPatterns: options.gitAuthors.length > 0 ? options.gitAuthors : null,
+            allAuthors: options.allAuthors,
+          });
+          raw.git = gitResult.git;
+          raw.warnings.push(...gitResult.warnings);
+        }
+      }
+
+      if (!hasT3Files) {
+        const fallbackActivity =
+          raw.transcriptTokensRecovered ||
+          Object.keys(raw.usageSlots).length > 0 ||
+          (raw.git?.commits ?? 0) > 0;
+        if (!fallbackActivity) {
+          for (const warning of raw.warnings) errLine(`warning: ${warning}`);
+          throw new CliError(
+            `No T3 Code data found in ${dataDirs.join(", ")} and no Git or transcript activity matched this period. Pass --repos ~/Projects, pass --data-dir <path>, or try --demo.`,
+          );
+        }
       }
     }
 
@@ -458,7 +550,17 @@ export function isEntryScript(scriptPath: string | undefined, moduleUrl: string)
   }
 }
 
+function suppressSqliteExperimentalWarning(): void {
+  const original = process.emitWarning.bind(process);
+  process.emitWarning = ((warning: unknown, ...args: unknown[]) => {
+    const message = typeof warning === "string" ? warning : warning instanceof Error ? warning.message : "";
+    if (message.startsWith("SQLite is an experimental feature")) return;
+    Reflect.apply(original, process, [warning, ...args]);
+  }) as typeof process.emitWarning;
+}
+
 if (isEntryScript(process.argv[1], import.meta.url)) {
+  suppressSqliteExperimentalWarning();
   // `t3-wrapped | head` closes the pipe early; keep going so the files are still written.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") throw error;

@@ -7,10 +7,12 @@ export interface PowerInput {
   subagents: number;
   /** Total input + output tokens, or null when the install has no token source. */
   tokens: number | null;
+  /** Unique local Git commits. Used in place of runs only when there are no agent runs. */
+  commits?: number;
 }
 
 interface Component {
-  key: "runs" | "activeDays" | "streak" | "subagents" | "tokens";
+  key: "runs" | "commits" | "activeDays" | "streak" | "subagents" | "tokens";
   value: number;
   /** Values at or below this score nothing. */
   floor: number;
@@ -20,7 +22,9 @@ interface Component {
 }
 
 const COMPONENTS = (input: PowerInput): Component[] => [
-  { key: "runs", value: input.runs, floor: 0, target: 25_000, weight: 0.3 },
+  input.runs === 0 && (input.commits ?? 0) > 0
+    ? { key: "commits", value: input.commits ?? 0, floor: 0, target: 5_000, weight: 0.3 }
+    : { key: "runs", value: input.runs, floor: 0, target: 25_000, weight: 0.3 },
   { key: "activeDays", value: input.activeDays, floor: 0, target: 330, weight: 0.2 },
   { key: "streak", value: input.longestStreakDays, floor: 0, target: 90, weight: 0.15 },
   { key: "subagents", value: input.subagents, floor: 0, target: 10_000, weight: 0.15 },
@@ -58,6 +62,7 @@ const TAGLINES: Record<string, string> = {
 
 const BADGES: Record<Component["key"], string> = {
   runs: "10x Orchestrator",
+  commits: "Commit Machine",
   activeDays: "Daily Driver",
   streak: "Consistency Engine",
   subagents: "Swarm Master",

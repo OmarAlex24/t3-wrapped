@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,19 @@ import type { WrappedData } from "../src/contract";
 import { isEntryScript, parseCliOptions, run, slugifyHandle, type CliDeps } from "../src/cli";
 import { decodeShare } from "../src/core/share";
 import { emptyRawAggregates } from "../src/metrics/raw";
-import { createV2Database, insertProject, insertRun, insertThread, tempDir } from "./helpers/sqlite";
+import { commitFile, initRepo } from "./helpers/git";
+import {
+  createLegacyDatabase,
+  createV2Database,
+  insertLegacyMessage,
+  insertLegacyThread,
+  insertMessage,
+  insertProject,
+  insertRun,
+  insertThread,
+  tempDir,
+  writeUsageCache,
+} from "./helpers/sqlite";
 
 function harness(extra: Partial<CliDeps> = {}) {
   const state = { stdout: "", stderr: "" };
@@ -74,6 +86,25 @@ describe("CLI argument parsing", () => {
     expect((await invoke(["--theme", "purple"])).code).toBe(2);
     expect((await invoke(["--year", "99"])).code).toBe(2);
     expect((await invoke(["--tz", "Not/AZone"])).code).toBe(2);
+  });
+
+  it("parses Git and transcript fallback flags", () => {
+    const options = parseCliOptions([
+      "--repos", "one",
+      "--repos", "~/two",
+      "--git-author", "Alice",
+      "--git-author", "alice@example.com",
+      "--all-authors",
+      "--no-git",
+      "--no-transcripts",
+    ], "/home/tester");
+    expect(options).toMatchObject({
+      repos: ["one", "/home/tester/two"],
+      gitAuthors: ["Alice", "alice@example.com"],
+      allAuthors: true,
+      noGit: true,
+      noTranscripts: true,
+    });
   });
 
   it("recognizes itself as the entry script through an npm bin symlink", () => {
@@ -243,5 +274,226 @@ describe("CLI execution", () => {
     const data = JSON.parse(readFileSync(join(deps.cwd!, "out", "t3-wrapped-2026.json"), "utf8")) as WrappedData;
     expect(data.profile.handle).toBe("x");
     expect(data.profile.avatar).toEqual({ size: 1, data: "3" });
+  });
+});
+
+describe("CLI phase 2 fallbacks", () => {
+  it("passes repository candidates and author modes to the Git scanner", async () => {
+    let seen: Parameters<NonNullable<CliDeps["scanGitRepositories"]>>[0] | null = null;
+    const empty = emptyRawAggregates();
+    empty.machines = 1;
+    const result = await invoke([
+      "--data-dir", tempDir(),
+      "--repos", "projects",
+      "--git-author", "Alice",
+      "--out", "out",
+    ], {
+      scanDataDirs: async () => ({ ...empty, stateDb: "v2" as const }),
+      scanWorkspaceRoots: async () => ({ roots: ["workspace-root"], warnings: [] }),
+      scanGitRepositories: (input) => {
+        seen = input;
+        return {
+          git: {
+            commits: 1,
+            linesAdded: 1,
+            linesDeleted: 0,
+            commitSlots: { "400000": 1 },
+            languages: { TypeScript: 1 },
+            repoCommits: { repo: 1 },
+            activeRepos: 1,
+          },
+          warnings: [],
+          scannedRepos: 1,
+        };
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(seen).not.toBeNull();
+    expect(seen!.candidatePaths).toEqual(["workspace-root", join(result.deps.cwd!, "projects")]);
+    expect(seen!.authorPatterns).toEqual(["Alice"]);
+    expect(seen!.allAuthors).toBe(false);
+  });
+
+  it("recovers Claude transcript tokens when T3 data is absent", async () => {
+    const home = tempDir();
+    const transcriptDir = join(home, ".claude", "projects", "project");
+    mkdirSync(transcriptDir, { recursive: true });
+    writeFileSync(join(transcriptDir, "session.jsonl"), `${JSON.stringify({
+      type: "assistant",
+      timestamp: "2026-11-01T10:00:00.000Z",
+      requestId: "req",
+      message: {
+        id: "msg",
+        model: "claude-fable-5",
+        usage: { input_tokens: 100, output_tokens: 20 },
+      },
+    })}\n`);
+
+    const result = await invoke(["--data-dir", tempDir(), "--out", "out"], { home });
+    expect(result.code).toBe(0);
+    const data = JSON.parse(readFileSync(join(result.deps.cwd!, "out", "t3-wrapped-2026.json"), "utf8")) as WrappedData;
+    expect(data.sources.tokenSource).toBe("transcripts");
+    expect(data.tokens).toMatchObject({ input: 100, output: 20, total: 120 });
+  });
+
+  it("leads with commits instead of 0 agent runs in a real Git-only fallback", async () => {
+    const home = tempDir();
+    const repo = initRepo();
+    commitFile(repo, "index.ts", "export const x = 1;\n", { date: "2026-11-15T12:00:00.000Z" });
+    const result = await invoke([
+      "--data-dir", tempDir(),
+      "--repos", repo,
+      "--all-authors",
+      "--tz", "UTC",
+      "--out", "out",
+    ], { home });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("1 commit across 1 repo");
+    expect(result.stdout).not.toContain("0 agent runs across 0 threads");
+    const data = JSON.parse(readFileSync(join(result.deps.cwd!, "out", "t3-wrapped-2026.json"), "utf8")) as WrappedData;
+    expect(data.git).toMatchObject({ commits: 1, activeRepos: 1 });
+    expect(data.rhythm.unit).toBe("commits");
+    expect(data.power.score).toBeGreaterThan(0);
+  });
+
+  it("lights up the whole year when v2 runs only start in late October", async () => {
+    // The install this was found on: orchestration v2 (and so every run row) begins Oct 31, while
+    // state.sqlite holds the spring, the usage cache the summer, and Git the whole year.
+    const dataDir = tempDir();
+    const iso = (month: number, day: number, hour = 12) => new Date(Date.UTC(2026, month - 1, day, hour)).toISOString();
+
+    const v2 = await createV2Database(dataDir);
+    const repo = initRepo();
+    v2.prepare(
+      `INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+       VALUES ('p1', 'atlas', ?, '{}', ?, ?)`,
+    ).run(repo, iso(1, 1), iso(1, 1));
+    insertThread(v2, "t1", "p1", iso(3, 1));
+    for (const day of [1, 2, 3]) {
+      for (let n = 0; n < 4; n += 1) insertRun(v2, `r-${day}-${n}`, "t1", iso(11, day, 9 + n), { ordinal: day * 10 + n });
+    }
+    // Migrated copies of two of the spring messages, plus a November prompt on a day with runs.
+    insertMessage(v2, "m-mar-10", "t1", "user", iso(3, 10));
+    insertMessage(v2, "m-mar-11", "t1", "user", iso(3, 11));
+    insertMessage(v2, "m-nov-1", "t1", "user", iso(11, 1, 9));
+    v2.close();
+
+    const legacy = await createLegacyDatabase(dataDir);
+    insertLegacyThread(legacy, "t1", "p1", iso(3, 1));
+    for (const day of [10, 11, 12]) {
+      insertLegacyMessage(legacy, `l-mar-${day}-a`, "t1", "user", iso(3, day));
+      insertLegacyMessage(legacy, `l-mar-${day}-b`, "t1", "user", iso(3, day));
+      insertLegacyMessage(legacy, `l-mar-${day}-reply`, "t1", "assistant", iso(3, day));
+    }
+    legacy.close();
+
+    // 300 usage records in one August quarter-hour, and more on a November day that has runs.
+    const usage = (ms: number, count: number) =>
+      Array.from({ length: count }, (_, n) => [ms + n, 0, 0, 1000, 0, 0, 100, 0, null, null, 0]);
+    writeUsageCache(dataDir, {
+      a: { p: "claude", r: [...usage(Date.UTC(2026, 7, 20, 15), 300), ...usage(Date.UTC(2026, 10, 2, 9), 50)] },
+    });
+
+    commitFile(repo, "jan.ts", "a\n", { date: iso(1, 15) });
+    commitFile(repo, "jun.ts", "a\nb\n", { date: iso(6, 5) });
+    commitFile(repo, "nov.ts", "a\n", { date: iso(11, 3) });
+
+    const result = await invoke(
+      ["--data-dir", dataDir, "--all-authors", "--tz", "UTC", "--out", "out"],
+      { home: tempDir(), now: () => Date.UTC(2026, 11, 1, 12) },
+    );
+    expect(result.code).toBe(0);
+    const data = JSON.parse(readFileSync(join(result.deps.cwd!, "out", "t3-wrapped-2026.json"), "utf8")) as WrappedData;
+
+    // Runs stay runs: nothing from the other sources leaks into the headline counters.
+    expect(data.activity.runs).toBe(12);
+    expect(data.git).toMatchObject({ commits: 3, linesAdded: 4, activeRepos: 1 });
+    expect(data.tokens?.total).toBe(350 * 1100);
+
+    // Mar: 2 turns a day on 3 days (legacy and its migrated copies combine by max, not 2 + 1).
+    // Aug: one active quarter-hour, not 300 records. Nov: runs only, usage that day adds nothing.
+    expect(data.rhythm.unit).toBe("agent");
+    expect(data.rhythm.months).toEqual([0, 0, 6, 0, 0, 0, 0, 1, 0, 0, 12, 0]);
+    expect(data.rhythm.bestMonth).toMatchObject({ name: "November", count: 12 });
+
+    // Jan 15, Mar 10-12, Jun 5, Aug 20, Nov 1-3.
+    expect(data.activity.activeDays).toBe(9);
+    expect(data.rhythm.longestStreak).toMatchObject({ days: 3, start: "2026-03-10", end: "2026-03-12" });
+    const day = (month: number, date: number) => Math.round((Date.UTC(2026, month - 1, date) - Date.UTC(2026, 0, 1)) / 86_400_000);
+    expect(data.heatmap.counts[day(1, 15)]).toBe(1);
+    expect(data.heatmap.counts[day(3, 10)]).toBe(2);
+    expect(data.heatmap.counts[day(8, 20)]).toBe(1);
+    expect(data.heatmap.counts[day(11, 3)]).toBe(5);
+    // The heavy usage day is the busiest usage day of the year, so it reads as peak.
+    expect(data.heatmap.levels[day(8, 20)]).toBe(4);
+    expect(data.heatmap.levels.filter((level) => level > 0)).toHaveLength(9);
+  });
+
+  it("still falls back when a wiped install left an empty database behind", async () => {
+    const home = tempDir();
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "statev2.sqlite"), "");
+    const session = join(home, ".claude", "projects", "p", "s.jsonl");
+    mkdirSync(join(session, ".."), { recursive: true });
+    writeFileSync(
+      session,
+      `${JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-08-01T10:00:00.000Z",
+        requestId: "req-1",
+        message: { id: "msg-1", model: "claude-opus-5-5", usage: { input_tokens: 100, output_tokens: 20 } },
+      })}\n`,
+    );
+    const result = await invoke(["--data-dir", dataDir, "--no-git", "--tz", "UTC", "--out", "out"], {
+      home,
+      now: () => Date.UTC(2026, 11, 1, 12),
+    });
+    expect(result.code).toBe(0);
+    const data = JSON.parse(readFileSync(join(result.deps.cwd!, "out", "t3-wrapped-2026.json"), "utf8")) as WrappedData;
+    expect(data.sources.tokenSource).toBe("transcripts");
+    expect(data.tokens?.total).toBe(120);
+    expect(data.activity.activeDays).toBe(1);
+  });
+
+  it("keeps paths, authors, branches, messages and SHAs out of every artifact", async () => {
+    const parent = tempDir();
+    const repo = initRepo(join(parent, "secret-client-repo"));
+    const sha = commitFile(repo, "src/private-path/billing.ts", "export const x = 1;\n", {
+      date: "2026-05-01T12:00:00.000Z",
+      author: "Jordan Secretname",
+      email: "jordan@secret-mail.example",
+      message: "confidential commit subject",
+    });
+    const check = async (extra: string[]) => {
+      const result = await invoke(
+        ["--data-dir", tempDir(), "--repos", repo, "--all-authors", "--tz", "UTC", "--share-url", "--out", "out", ...extra],
+        { home: tempDir(), now: () => Date.UTC(2026, 11, 1, 12), buildStoryHtml: undefined },
+      );
+      expect(result.code).toBe(0);
+      const share = /#data=(\S+)/.exec(result.stdout)![1]!;
+      const artifacts = [
+        readFileSync(join(result.deps.cwd!, "out", "t3-wrapped-2026.json"), "utf8"),
+        readFileSync(join(result.deps.cwd!, "out", "t3-wrapped-2026.html"), "utf8"),
+        JSON.stringify(decodeShare(share)),
+      ];
+      return artifacts;
+    };
+
+    const secrets = [parent, "private-path", "billing", "Secretname", "secret-mail", "confidential", sha, sha.slice(0, 12), "refs/heads"];
+    for (const artifact of await check([])) {
+      for (const secret of secrets) expect(artifact).not.toContain(secret);
+      expect(artifact).toContain("secret-client-repo");
+    }
+    for (const artifact of await check(["--private"])) {
+      for (const secret of [...secrets, "secret-client-repo"]) expect(artifact).not.toContain(secret);
+      expect(artifact).toContain("Repo #1");
+    }
+  });
+
+  it("uses a friendly error when transcripts and Git are also empty", async () => {
+    const result = await invoke(["--data-dir", tempDir(), "--out", "out"], { home: tempDir() });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("no Git or transcript activity");
+    expect(result.stderr).toContain("--repos ~/Projects");
   });
 });

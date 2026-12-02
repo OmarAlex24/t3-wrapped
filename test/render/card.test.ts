@@ -3,7 +3,7 @@ import { CARD_FORMATS, CARD_SIZES, THEME_IDS, type WrappedData } from "../../src
 import { buildCardSvg, ditherAvatar, identiconAvatar } from "../../src/render/index";
 import { renderCardPng } from "../../src/render/node";
 import { fitText, measureText, type FontKey } from "../../src/render/text";
-import { SAMPLES, demo, emptyData, hostileData, hugeData, noCostData, sparseData } from "./samples";
+import { SAMPLES, demo, emptyData, gitHugeData, gitOnlyData, gitTinyData, gitTokensData, hostileData, hugeData, hybridData, noCostData, sparseData, v1Data } from "./samples";
 
 function pngSize(bytes: Uint8Array): { width: number; height: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -143,7 +143,7 @@ describe("buildCardSvg", () => {
   }
 
   it("tiles subagents and tokens fall back to other stats", () => {
-    const data = structuredClone(demo);
+    const data = v1Data();
     data.activity.subagents = 0;
     data.tokens = null;
     const svg = buildCardSvg(data);
@@ -164,7 +164,7 @@ describe("buildCardSvg", () => {
 
 describe("text fitting", () => {
   it("keeps every string inside the card's margins for extreme data", () => {
-    for (const data of [demo, hugeData(), sparseData(), hostileData(), emptyData()]) {
+    for (const data of [demo, hugeData(), sparseData(), hostileData(), emptyData(), hybridData(), gitOnlyData(), gitTokensData(), gitHugeData(), gitTinyData()]) {
       for (const format of CARD_FORMATS) {
         const svg = buildCardSvg(data, { format });
         const width = CARD_SIZES[format].width;

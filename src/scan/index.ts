@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import type { ScanWindow } from "../core/time";
-import { addNumber, emptyRawAggregates, mergeRaw, type RawAggregates } from "../metrics/raw";
+import { emptyRawAggregates, mergeRaw, type RawAggregates } from "../metrics/raw";
 import { scanStateDatabase } from "./sqlite";
 import {
   createUsageDedupeContext,
@@ -14,7 +14,8 @@ import {
 
 export type { ScanWindow } from "../core/time";
 export { mergeRaw } from "../metrics/raw";
-export { scanStateDatabase, openReadOnlyDatabase } from "./sqlite";
+export { scanStateDatabase, scanWorkspaceRoots, openReadOnlyDatabase } from "./sqlite";
+export { scanTranscripts } from "./transcripts";
 export {
   scanUsageCache,
   createUsageDedupeContext,
@@ -27,14 +28,6 @@ function canonicalPath(path: string): string {
     return realpathSync(path);
   } catch {
     return resolve(path);
-  }
-}
-
-function finalizeUsageSlots(raw: RawAggregates): void {
-  // The activity unit is agent runs for v2. Legacy databases use user messages; only a directory
-  // with no state database at all falls back to usage records.
-  if (raw.stateDb === "none") {
-    for (const [slot, count] of Object.entries(raw.usageSlots)) addNumber(raw.activitySlots, slot, count);
   }
 }
 
@@ -77,10 +70,7 @@ export async function scanDataDir(
     }
   }
 
-  if (ownContext) {
-    flushUsageDedupe(ctx);
-    finalizeUsageSlots(raw);
-  }
+  if (ownContext) flushUsageDedupe(ctx);
   return raw;
 }
 
@@ -102,6 +92,5 @@ export async function scanDataDirs(dataDirs: readonly string[], window: ScanWind
     parts.push(await scanDataDir(dataDir, window, usageContext, seenFiles));
   }
   flushUsageDedupe(usageContext);
-  for (const part of parts) finalizeUsageSlots(part);
   return mergeRaw(parts);
 }

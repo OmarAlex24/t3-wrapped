@@ -5,6 +5,7 @@ import {
   type ModelShare,
   type ProviderShare,
   type WrappedData,
+  type WrappedGit,
   type WrappedHeatmap,
   type WrappedProject,
   type WrappedRhythm,
@@ -13,15 +14,8 @@ import {
 import { MONTH_NAMES, WEEKDAY_SHORT, formatHour } from "../core/format";
 import { displayModelName, normalizeModelId, normalizeProvider } from "../core/names";
 import { computePower } from "../core/power";
-import {
-  addDays,
-  dateForYearDay,
-  daysInYear,
-  diffDays,
-  todayInZone,
-  zonedPartsForSlot,
-} from "../core/time";
-import type { RawAggregates, RawTokenTotals } from "./raw";
+import { addDays, daysInYear, todayInZone, zonedPartsForSlot } from "../core/time";
+import type { RawAggregates, RawGit, RawTokenTotals } from "./raw";
 
 export const GENERATOR_VERSION = "0.1.0";
 
@@ -83,6 +77,7 @@ function hourPersona(hour: number): string {
 }
 
 interface ZonedSlotActivity {
+  slot: number;
   count: number;
   date: LocalDate;
   month: number;
@@ -90,14 +85,15 @@ interface ZonedSlotActivity {
   hour: number;
 }
 
-function zonedSlots(raw: RawAggregates, timezone: string): ZonedSlotActivity[] {
-  return Object.entries(raw.activitySlots)
+function zonedSlotEntries(slots: Record<string, number>, timezone: string): ZonedSlotActivity[] {
+  return Object.entries(slots)
     .map(([slot, count]) => ({ slot: Number(slot), count: finiteCount(count) }))
     .filter((entry) => Number.isSafeInteger(entry.slot) && entry.count > 0)
     .toSorted((a, b) => a.slot - b.slot)
     .map((entry) => {
       const parts = zonedPartsForSlot(entry.slot, timezone);
       return {
+        slot: entry.slot,
         count: entry.count,
         date: parts.date,
         month: parts.month,
@@ -107,12 +103,37 @@ function zonedSlots(raw: RawAggregates, timezone: string): ZonedSlotActivity[] {
     });
 }
 
+function inLocalRange(entry: ZonedSlotActivity, start: LocalDate, end: LocalDate): boolean {
+  return entry.date >= start && entry.date <= end;
+}
+
 function dayCounts(slots: readonly ZonedSlotActivity[]): Map<LocalDate, number> {
   const days = new Map<LocalDate, number>();
   for (const entry of slots) {
     days.set(entry.date, (days.get(entry.date) ?? 0) + entry.count);
   }
   return days;
+}
+
+/** Counts active quarter-hours rather than raw usage records; usage record counts are a different unit. */
+function usageProxyDayCounts(slots: readonly ZonedSlotActivity[]): Map<LocalDate, number> {
+  const seen = new Set<string>();
+  const days = new Map<LocalDate, number>();
+  for (const entry of slots) {
+    const key = `${entry.date}:${entry.slot}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    days.set(entry.date, (days.get(entry.date) ?? 0) + 1);
+  }
+  return days;
+}
+
+function unionDayKeys(...maps: readonly ReadonlyMap<LocalDate, number>[]): LocalDate[] {
+  const dates = new Set<LocalDate>();
+  for (const map of maps) {
+    for (const [date, count] of map) if (count > 0) dates.add(date);
+  }
+  return [...dates].toSorted();
 }
 
 function streaks(activeDates: readonly LocalDate[], periodEnd: LocalDate) {
@@ -150,8 +171,10 @@ function streaks(activeDates: readonly LocalDate[], periodEnd: LocalDate) {
 
 function buildRhythm(
   slots: readonly ZonedSlotActivity[],
-  days: ReadonlyMap<LocalDate, number>,
+  seriesDays: ReadonlyMap<LocalDate, number>,
+  activeDates: readonly LocalDate[],
   periodEnd: LocalDate,
+  unit: "agent" | "commits",
 ): WrappedRhythm {
   const months = Array.from({ length: 12 }, () => 0);
   const weekdays = Array.from({ length: 7 }, () => 0);
@@ -174,15 +197,18 @@ function buildRhythm(
   const monthIndex = bestIndex(months);
   const weekdayIndex = bestIndex(weekdays);
   const hourIndex = bestIndex(hours);
-  const activeDates = [...days.keys()].toSorted();
   const streak = streaks(activeDates, periodEnd);
-  const busiest = activeDates.reduce<{ date: LocalDate; count: number } | null>((best, date) => {
-    const count = days.get(date) ?? 0;
-    if (count > 0 && (best === null || count > best.count)) return { date, count };
-    return best;
-  }, null);
+  const busiest = [...seriesDays.keys()].toSorted().reduce<{ date: LocalDate; count: number } | null>(
+    (best, date) => {
+      const count = seriesDays.get(date) ?? 0;
+      if (count > 0 && (best === null || count > best.count)) return { date, count };
+      return best;
+    },
+    null,
+  );
 
   return {
+    unit,
     longestStreak: streak.longest,
     currentStreak: streak.current,
     months,
@@ -208,16 +234,28 @@ function buildRhythm(
   };
 }
 
+function seriesForRange(days: ReadonlyMap<LocalDate, number>, start: LocalDate, length: number): number[] {
+  return Array.from({ length }, (_, index) => days.get(addDays(start, index)) ?? 0);
+}
+
 function buildHeatmap(
-  days: ReadonlyMap<LocalDate, number>,
+  agentDays: ReadonlyMap<LocalDate, number>,
+  usageDays: ReadonlyMap<LocalDate, number>,
+  commitDays: ReadonlyMap<LocalDate, number>,
   start: LocalDate,
   length: number,
 ): WrappedHeatmap {
-  const counts = Array.from({ length }, (_, index) => days.get(addDays(start, index)) ?? 0);
+  const agentSeries = seriesForRange(agentDays, start, length);
+  const usageSeries = seriesForRange(usageDays, start, length);
+  const commitSeries = seriesForRange(commitDays, start, length);
+  const counts = agentSeries.map((count, index) => count + commitSeries[index]!);
+  const agentLevels = computeHeatmapLevels(agentSeries);
+  const usageLevels = computeHeatmapLevels(usageSeries);
+  const commitLevels = computeHeatmapLevels(commitSeries);
   return {
     start,
     counts,
-    levels: computeHeatmapLevels(counts),
+    levels: counts.map((_, index) => Math.max(agentLevels[index]!, usageLevels[index]!, commitLevels[index]!)),
     max: counts.reduce((max, count) => Math.max(max, count), 0),
   };
 }
@@ -322,23 +360,149 @@ function buildProjects(raw: RawAggregates, redacted: boolean): { projects: Wrapp
   };
 }
 
+function buildGit(
+  git: RawGit | null,
+  slots: readonly ZonedSlotActivity[],
+  days: ReadonlyMap<LocalDate, number>,
+  redacted: boolean,
+): WrappedGit | null {
+  if (git === null || git.commits <= 0) return null;
+
+  const months = Array.from({ length: 12 }, () => 0);
+  const weekdays = Array.from({ length: 7 }, () => 0);
+  const hours = Array.from({ length: 24 }, () => 0);
+  for (const entry of slots) {
+    months[entry.month - 1]! += entry.count;
+    weekdays[entry.weekday]! += entry.count;
+    hours[entry.hour]! += entry.count;
+  }
+  const busiestDay = [...days.keys()].toSorted().reduce<{ date: LocalDate; count: number } | null>(
+    (best, date) => {
+      const count = days.get(date) ?? 0;
+      if (count > 0 && (best === null || count > best.count)) return { date, count };
+      return best;
+    },
+    null,
+  );
+
+  const languageTotal = Object.values(git.languages).reduce((sum, lines) => sum + lines, 0);
+  const languages = Object.entries(git.languages)
+    .filter(([, lines]) => lines > 0)
+    .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 5)
+    .map(([name, lines]) => ({
+      name: capString(name, 64),
+      lines: Math.round(lines),
+      share: languageTotal === 0 ? 0 : round4(lines / languageTotal),
+    }));
+  const topRepos = Object.entries(git.repoCommits)
+    .filter(([, commits]) => commits > 0)
+    .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 5)
+    .map(([name, commits], index) => ({
+      name: redacted ? `Repo #${index + 1}` : capString(name, 64),
+      commits: Math.round(commits),
+    }));
+
+  return {
+    commits: Math.round(git.commits),
+    linesAdded: Math.round(git.linesAdded),
+    linesDeleted: Math.round(git.linesDeleted),
+    activeRepos: Math.round(git.activeRepos),
+    languages,
+    topRepos,
+    months,
+    weekdays,
+    hours,
+    busiestDay,
+  };
+}
+
 function minDate(a: LocalDate, b: LocalDate): LocalDate {
   return a < b ? a : b;
+}
+
+interface SourceSlots {
+  activity: ZonedSlotActivity[];
+  preV2: ZonedSlotActivity[];
+  usage: ZonedSlotActivity[];
+  commits: ZonedSlotActivity[];
+}
+
+function filterSourceSlots(source: SourceSlots, start: LocalDate, end: LocalDate): SourceSlots {
+  return {
+    activity: source.activity.filter((entry) => inLocalRange(entry, start, end)),
+    preV2: source.preV2.filter((entry) => inLocalRange(entry, start, end)),
+    usage: source.usage.filter((entry) => inLocalRange(entry, start, end)),
+    commits: source.commits.filter((entry) => inLocalRange(entry, start, end)),
+  };
+}
+
+function selectAgentActivity(source: SourceSlots): {
+  agentDays: Map<LocalDate, number>;
+  agentSeriesSlots: ZonedSlotActivity[];
+  daySources: Map<LocalDate, "runs" | "turns" | "usage">;
+} {
+  const runDays = dayCounts(source.activity);
+  const turnDays = dayCounts(source.preV2);
+  const usageProxyDays = usageProxyDayCounts(source.usage);
+  const agentDays = new Map<LocalDate, number>();
+  const daySources = new Map<LocalDate, "runs" | "turns" | "usage">();
+
+  for (const date of unionDayKeys(runDays, turnDays, usageProxyDays)) {
+    const runs = runDays.get(date) ?? 0;
+    const turns = turnDays.get(date) ?? 0;
+    const usage = usageProxyDays.get(date) ?? 0;
+    if (runs > 0) {
+      agentDays.set(date, runs);
+      daySources.set(date, "runs");
+    } else if (turns > 0) {
+      agentDays.set(date, turns);
+      daySources.set(date, "turns");
+    } else if (usage > 0) {
+      agentDays.set(date, usage);
+      daySources.set(date, "usage");
+    }
+  }
+
+  const agentSeriesSlots: ZonedSlotActivity[] = [];
+  for (const entry of source.activity) {
+    if (daySources.get(entry.date) === "runs") agentSeriesSlots.push(entry);
+  }
+  for (const entry of source.preV2) {
+    if (daySources.get(entry.date) === "turns") agentSeriesSlots.push(entry);
+  }
+  for (const entry of source.usage) {
+    if (daySources.get(entry.date) === "usage") agentSeriesSlots.push({ ...entry, count: 1 });
+  }
+  agentSeriesSlots.sort((a, b) => a.slot - b.slot);
+  return { agentDays, agentSeriesSlots, daySources };
 }
 
 /** Pure report construction from merged raw aggregates. */
 export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): WrappedData {
   const today = todayInZone(options.nowMs, options.timezone);
-  const allSlots = zonedSlots(raw, options.timezone);
+  const allSourceSlots: SourceSlots = {
+    activity: zonedSlotEntries(raw.activitySlots, options.timezone),
+    preV2: zonedSlotEntries(raw.preV2TurnSlots, options.timezone),
+    usage: zonedSlotEntries(raw.usageSlots, options.timezone),
+    commits: zonedSlotEntries(raw.git?.commitSlots ?? {}, options.timezone),
+  };
 
   let period;
   let heatmapStart: LocalDate;
   let heatmapLength: number;
-  let slots: ZonedSlotActivity[];
+  let sourceSlots: SourceSlots;
   if (options.allTime) {
-    slots = allSlots.filter((entry) => entry.date <= today);
-    const first = slots[0]?.date ?? today;
-    const latest = slots.at(-1)?.date ?? today;
+    const dated = [
+      ...allSourceSlots.activity,
+      ...allSourceSlots.preV2,
+      ...allSourceSlots.usage,
+      ...allSourceSlots.commits,
+      // A commit stamped at the Unix epoch lands in 1969 west of Greenwich; no report starts there.
+    ].filter((entry) => entry.date >= "1970-01-01" && entry.date <= today);
+    const first = dated.reduce<LocalDate | null>((min, entry) => (min === null || entry.date < min ? entry.date : min), null) ?? today;
+    const latest = dated.reduce<LocalDate | null>((max, entry) => (max === null || entry.date > max ? entry.date : max), null) ?? today;
     period = {
       allTime: true,
       year: Number(latest.slice(0, 4)),
@@ -346,6 +510,7 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
       start: first,
       end: today,
     };
+    sourceSlots = filterSourceSlots(allSourceSlots, first, today);
     heatmapStart = addDays(today, -364);
     heatmapLength = 365;
   } else {
@@ -353,19 +518,33 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
     const endOfYear = `${options.year}-12-31`;
     const end = minDate(endOfYear, today);
     period = { allTime: false, year: options.year, label: String(options.year), start, end };
-    slots = allSlots.filter((entry) => entry.date >= start && entry.date <= end);
+    sourceSlots = filterSourceSlots(allSourceSlots, start, end);
     heatmapStart = start;
     heatmapLength = daysInYear(options.year);
   }
 
-  const days = dayCounts(slots);
-  const rhythm = buildRhythm(slots, days, period.end);
-  const heatmap = buildHeatmap(days, heatmapStart, heatmapLength);
+  const { agentDays, agentSeriesSlots } = selectAgentActivity(sourceSlots);
+  const usageRecordDays = dayCounts(sourceSlots.usage);
+  const commitDays = dayCounts(sourceSlots.commits);
+  const activeDates = unionDayKeys(agentDays, usageRecordDays, commitDays);
+  const hasAgentActivity = agentDays.size > 0;
+  const hasCommits = sourceSlots.commits.length > 0;
+  const rhythmUnit: "agent" | "commits" = hasAgentActivity || !hasCommits ? "agent" : "commits";
+  const rhythmSlots = rhythmUnit === "agent" ? agentSeriesSlots : sourceSlots.commits;
+  const rhythmSeriesDays = rhythmUnit === "agent" ? agentDays : commitDays;
+  const rhythm = buildRhythm(rhythmSlots, rhythmSeriesDays, activeDates, period.end, rhythmUnit);
+  const heatmap = buildHeatmap(agentDays, usageRecordDays, commitDays, heatmapStart, heatmapLength);
   const projectResult = buildProjects(raw, options.projectsRedacted === true);
+  const git = buildGit(raw.git, sourceSlots.commits, commitDays, options.projectsRedacted === true);
 
   let tokenSource: WrappedData["sources"]["tokenSource"] = "none";
   let tokens: WrappedTokens | null = null;
-  if (raw.hasUsageCache) {
+  if (raw.transcriptTokensRecovered) {
+    tokenSource = "transcripts";
+    if (raw.usageTokens !== null && raw.usageTokens.input + raw.usageTokens.output > 0) {
+      tokens = tokensFromRaw(raw.usageTokens);
+    }
+  } else if (raw.hasUsageCache) {
     tokenSource = "usage-cache";
     if (raw.usageTokens !== null && raw.usageTokens.input + raw.usageTokens.output > 0) {
       tokens = tokensFromRaw(raw.usageTokens);
@@ -389,7 +568,7 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
   const activity = {
     ...raw.counters,
     activeProjects: projectResult.activeProjects,
-    activeDays: days.size,
+    activeDays: activeDates.length,
   };
   const models = buildModels(raw);
   const power = computePower({
@@ -398,6 +577,7 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
     longestStreakDays: rhythm.longestStreak.days,
     subagents: activity.subagents,
     tokens: tokens?.total ?? null,
+    commits: git?.commits ?? 0,
   });
 
   return {
@@ -429,5 +609,6 @@ export function buildWrapped(raw: RawAggregates, options: BuildWrappedOptions): 
     models,
     providers: buildProviders(raw),
     power,
+    git,
   };
 }

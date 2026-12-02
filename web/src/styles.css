@@ -477,6 +477,11 @@ body.standalone #root {
 .chart .bars {
   height: 100%;
 }
+.chart--short {
+  min-height: 18cqw;
+  max-height: 64cqw;
+  margin-bottom: 3cqw;
+}
 .bars__col {
   flex: 1;
   height: 100%;
@@ -519,6 +524,17 @@ body.standalone #root {
 }
 .chip strong {
   font-weight: 800;
+}
+.chip--row {
+  display: flex;
+  gap: 0.6em;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.chip__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .persona {
@@ -659,6 +675,76 @@ body.standalone #root {
 }
 .duo .big {
   font-size: 8.4cqw;
+}
+
+.delta--add {
+  color: var(--c0);
+}
+.delta--del {
+  color: var(--c1);
+}
+.languages {
+  display: flex;
+  flex-direction: column;
+  gap: 2.4cqw;
+}
+.languages__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 3cqw;
+  min-width: 0;
+}
+.languages__head .fact__label {
+  flex: none;
+  white-space: nowrap;
+}
+.languages__head strong {
+  min-width: 0;
+  font-family: var(--display);
+  font-weight: var(--display-weight);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stackbar {
+  display: flex;
+  gap: 0.6cqw;
+  height: 4.4cqw;
+  border-radius: 999px;
+  overflow: hidden;
+  transform-origin: left;
+  animation: grow-x 1s 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.stackbar__seg {
+  flex: 1 1 0;
+  min-width: 1.2cqw;
+}
+.legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.6cqw 4cqw;
+  font-size: max(12px, 3.4cqw);
+}
+.legend__item {
+  display: flex;
+  align-items: center;
+  gap: 1.6cqw;
+  min-width: 0;
+  max-width: 100%;
+}
+.legend__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.legend__item strong {
+  font-weight: 800;
+  color: var(--sub);
 }
 
 .ranks {

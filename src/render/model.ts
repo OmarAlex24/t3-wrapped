@@ -27,8 +27,42 @@ export interface ModelSlice {
   fill: number;
 }
 
+/**
+ * Which sources the report has. `t3`: T3 Code runs (or nothing at all), exactly the v1 card.
+ * `hybrid`: runs plus Git commits. `git`: Git commits but no runs, e.g. after `~/.t3/userdata` was
+ * wiped, so the card leads with commits instead of showing zeros.
+ */
+export type CardMode = "t3" | "hybrid" | "git";
+
+/** The stacked bar: models, or languages when there are no models (or in Git mode). */
+export interface StackBar {
+  label: "TOP MODELS" | "TOP LANGUAGES";
+  top: string | null;
+  slices: ModelSlice[];
+  /** Shown under an empty bar. */
+  empty: string;
+}
+
+export interface UnitWords {
+  one: string;
+  many: string;
+}
+
+/** Git stats cleaned of hostile or partial values. Null when there are no commits. */
+export interface GitSummary {
+  commits: number;
+  linesAdded: number;
+  linesDeleted: number;
+  activeRepos: number;
+  languages: ModelSlice[];
+  /** Commits per calendar month, January first. Always 12 entries. */
+  months: number[];
+  topRepo: { name: string; commits: number } | null;
+}
+
 /** Everything the card shows, derived once and free of layout. Shared by the card and the story. */
 export interface CardModel {
+  mode: CardMode;
   periodLabel: string;
   yearLabel: string;
   handle: string;
@@ -43,12 +77,21 @@ export interface CardModel {
   bestMonth: StatTile;
   orange: StatTile;
   cobalt: StatTile;
+  /** The model list proper, for the story's models slide. */
   topModel: string | null;
   models: ModelSlice[];
+  stack: StackBar;
+  git: GitSummary | null;
+  /** What `rhythm` counts, for copy. Null when it is agent activity but there were no runs to name. */
+  rhythmUnit: UnitWords | null;
+  /** Bottom strip segments, highest priority first. The card drops from the end until they fit. */
+  metricsSegments: string[];
   metrics: string;
   activeDaysLabel: string;
   costVisible: boolean;
 }
+
+export const METRICS_SEPARATOR = "  ·  ";
 
 export function costVisible(data: WrappedData, options: Pick<CardOptions, "showCost">): boolean {
   return Boolean(options.showCost && data.cost && !data.privacy?.costHidden);
@@ -81,6 +124,59 @@ function streakRange(streak: { start: string | null; end: string | null } | unde
   return `${formatDayLabel(start)} – ${formatDayLabel(end)}`;
 }
 
+function slices(entries: { name: string; share: number }[]): ModelSlice[] {
+  const shareSum = entries.reduce((sum, entry) => sum + entry.share, 0);
+  return entries.map((entry) => ({ ...entry, fill: shareSum > 0 ? entry.share / shareSum : 0 }));
+}
+
+function text(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.trim() ? value : fallback;
+}
+
+/** Cleans `data.git`. A missing, null or commit-less value means no Git, as the contract says. */
+export function gitSummary(data: WrappedData): GitSummary | null {
+  const git = data.git;
+  const commits = num(git?.commits);
+  if (!git || commits <= 0) return null;
+  const languages = (Array.isArray(git.languages) ? git.languages : [])
+    .filter((entry) => entry && num(entry.share) > 0)
+    .slice(0, 5)
+    .map((entry) => ({ name: text(entry.name, "Other"), share: Math.min(1, num(entry.share)) }));
+  const repo = (Array.isArray(git.topRepos) ? git.topRepos : []).find((entry) => entry && num(entry.commits) > 0);
+  return {
+    commits,
+    linesAdded: num(git.linesAdded),
+    linesDeleted: num(git.linesDeleted),
+    activeRepos: num(git.activeRepos),
+    languages: slices(languages),
+    months: numbers(git.months, 12),
+    topRepo: repo ? { name: text(repo.name, "Repo"), commits: num(repo.commits) } : null,
+  };
+}
+
+export function cardMode(data: WrappedData): CardMode {
+  const runs = num(data.activity?.runs);
+  const git = gitSummary(data);
+  if (git && runs > 0) return "hybrid";
+  if (git) return "git";
+  return "t3";
+}
+
+const RUNS: UnitWords = { one: "run", many: "runs" };
+const TURNS: UnitWords = { one: "turn", many: "turns" };
+const COMMITS: UnitWords = { one: "commit", many: "commits" };
+
+function count(value: number, unit: UnitWords): string {
+  return plural(value, unit.one, unit.many);
+}
+
+/** `+142K/-38K lines`, `+3 lines`, or null when no lines changed. */
+function linesLabel(git: GitSummary | null): string | null {
+  if (!git || git.linesAdded + git.linesDeleted <= 0) return null;
+  if (git.linesAdded > 0 && git.linesDeleted > 0) return `+${formatCompact(git.linesAdded)}/-${formatCompact(git.linesDeleted)} lines`;
+  return git.linesAdded > 0 ? `+${formatCompact(git.linesAdded)} lines` : `-${formatCompact(git.linesDeleted)} lines`;
+}
+
 export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "showCost">): CardModel {
   const activity = data.activity ?? ({} as WrappedData["activity"]);
   const rhythm = data.rhythm ?? ({} as WrappedData["rhythm"]);
@@ -92,24 +188,63 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
   const checkpoints = num(activity.checkpoints);
   const messages = num(activity.userMessages) + num(activity.assistantMessages);
   const activeDays = num(activity.activeDays);
-  const months = numbers(rhythm.months, 12);
-  const weekdays = numbers(rhythm.weekdays, 7);
   const streakDays = num(rhythm.longestStreak?.days);
+  const git = gitSummary(data);
+  const mode = cardMode(data);
+  const gitMode = mode === "git" && git !== null;
+
+  // Git mode charts commits; otherwise the rhythm fields, whose unit the report declares. Agent
+  // activity is exactly runs unless days without runs were filled in from pre-v2 turns or provider
+  // usage, and then calling the monthly totals "runs" would overstate them.
+  const months = gitMode ? numbers(data.git?.months, 12) : numbers(rhythm.months, 12);
+  const agentTotal = numbers(rhythm.months, 12).reduce((sum, count) => sum + count, 0);
+  const agentUnit = agentTotal === runs ? RUNS : TURNS;
+  const rhythmUnit: UnitWords | null = rhythm.unit === "commits" ? COMMITS : runs > 0 || !gitMode ? agentUnit : null;
+  const weekdays = numbers(rhythm.weekdays, 7);
+  const unit = gitMode ? COMMITS : (rhythmUnit ?? RUNS);
 
   const bestMonthIndex = argmax(months);
-  const bestMonthName = rhythm.bestMonth?.name || MONTH_NAMES[bestMonthIndex] || null;
-  const bestMonthCount = num(rhythm.bestMonth?.count) || (bestMonthIndex >= 0 ? (months[bestMonthIndex] ?? 0) : 0);
+  const bestMonthName = gitMode
+    ? (MONTH_NAMES[bestMonthIndex] ?? null)
+    : rhythm.bestMonth?.name || MONTH_NAMES[bestMonthIndex] || null;
+  const bestMonthCount = gitMode
+    ? (months[bestMonthIndex] ?? 0)
+    : num(rhythm.bestMonth?.count) || (bestMonthIndex >= 0 ? (months[bestMonthIndex] ?? 0) : 0);
   const peakWeekday = argmax(weekdays);
   const bestWeekdayName = rhythm.bestWeekday?.name || WEEKDAY_SHORT[peakWeekday] || null;
+  const activeDaysTile: StatTile = {
+    label: "ACTIVE DAYS",
+    value: formatInt(activeDays),
+    sub: data.period?.allTime ? "all time" : `in ${label}`,
+  };
 
-  const orange: StatTile =
-    subagents > 0
-      ? { label: "SUBAGENTS", value: formatInt(subagents), sub: "spawned" }
-      : {
-          label: "BEST DAY",
-          value: bestWeekdayName ?? DASH,
-          sub: bestWeekdayName ? plural(num(rhythm.bestWeekday?.count) || (weekdays[peakWeekday] ?? 0), "run", "runs") : "no runs yet",
-        };
+  let orange: StatTile;
+  if (subagents > 0) {
+    orange = { label: "SUBAGENTS", value: formatInt(subagents), sub: "spawned" };
+  } else if (mode === "hybrid" && git) {
+    orange = {
+      label: "COMMITS",
+      value: formatInt(git.commits),
+      sub: git.activeRepos > 0 ? plural(git.activeRepos, "repo", "repos") : "shipped",
+    };
+  } else if (gitMode) {
+    const gitWeekdays = numbers(data.git?.weekdays, 7);
+    const gitPeak = argmax(gitWeekdays);
+    const busiest = data.git?.busiestDay;
+    if (gitPeak >= 0) {
+      orange = { label: "BEST DAY", value: WEEKDAY_SHORT[gitPeak] ?? DASH, sub: count(gitWeekdays[gitPeak] ?? 0, COMMITS) };
+    } else if (busiest && typeof busiest.date === "string" && DATE.test(busiest.date) && num(busiest.count) > 0) {
+      orange = { label: "BEST DAY", value: formatDayLabel(busiest.date), sub: count(num(busiest.count), COMMITS) };
+    } else {
+      orange = activeDaysTile;
+    }
+  } else {
+    orange = {
+      label: "BEST DAY",
+      value: bestWeekdayName ?? DASH,
+      sub: bestWeekdayName ? count(num(rhythm.bestWeekday?.count) || (weekdays[peakWeekday] ?? 0), unit) : "no runs yet",
+    };
+  }
 
   const tokens = data.tokens;
   const tokenTotal = num(tokens?.total);
@@ -123,38 +258,90 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
     if (showCost && savings > 0) sub = `${formatUsd(savings)} saved`;
     else if (showCost && spend > 0) sub = `${formatUsd(spend)} value`;
     cobalt = { label: "TOKENS", value: formatCompact(tokenTotal), sub };
+  } else if (git && git.linesAdded + git.linesDeleted > 0) {
+    const added = git.linesAdded > 0;
+    cobalt = {
+      label: "LINES",
+      value: added ? `+${formatCompact(git.linesAdded)}` : `-${formatCompact(git.linesDeleted)}`,
+      sub: !added
+        ? git.linesDeleted === 1 ? "line removed" : "lines removed"
+        : git.linesDeleted > 0
+          ? `-${formatCompact(git.linesDeleted)} removed`
+          : git.linesAdded === 1 ? "line added" : "lines added",
+    };
   } else if (messages > 0) {
     cobalt = { label: "MESSAGES", value: formatCompact(messages), sub: plural(num(activity.userMessages), "prompt", "prompts") };
+  } else if (gitMode) {
+    cobalt = activeDaysTile;
   } else {
     cobalt = { label: "PROJECTS", value: formatInt(num(activity.activeProjects)), sub: plural(activeDays, "active day", "active days") };
   }
 
-  const entries = (Array.isArray(data.models?.byRuns) ? data.models.byRuns : [])
-    .filter((entry) => entry && num(entry.share) > 0)
-    .slice(0, 5);
-  const shareSum = entries.reduce((sum, entry) => sum + num(entry.share), 0);
-  const models: ModelSlice[] = entries.map((entry) => ({
-    name: String(entry.name || entry.id || "Unknown"),
-    share: num(entry.share),
-    fill: shareSum > 0 ? num(entry.share) / shareSum : 0,
-  }));
+  const models = slices(
+    (Array.isArray(data.models?.byRuns) ? data.models.byRuns : [])
+      .filter((entry) => entry && num(entry.share) > 0)
+      .slice(0, 5)
+      .map((entry) => ({ name: String(entry.name || entry.id || "Unknown"), share: num(entry.share) })),
+  );
   const topModel = data.models?.top?.name || models[0]?.name || null;
+  const languages = git?.languages ?? [];
+  const modelBar: StackBar = { label: "TOP MODELS", top: topModel, slices: models, empty: "No model activity yet" };
+  const languageBar: StackBar = { label: "TOP LANGUAGES", top: languages[0]?.name ?? null, slices: languages, empty: "No languages detected" };
+  // Git mode is about the code, so languages lead there even when transcripts recovered models.
+  let stack: StackBar;
+  if (gitMode) stack = languages.length > 0 || models.length === 0 ? languageBar : modelBar;
+  else stack = models.length > 0 || languages.length === 0 ? modelBar : languageBar;
 
   const strip: string[] = [];
-  if (checkpoints > 0) strip.push(plural(checkpoints, "checkpoint", "checkpoints"));
-  if (messages > 0) strip.push(`${formatCompact(messages)} messages`);
-  if (tokens && num(tokens.input) > 0) strip.push(`${formatPercent(num(tokens.cacheHitRate))} cache hit`);
-  else if (num(activity.pullRequests) > 0) strip.push(plural(num(activity.pullRequests), "PR", "PRs"));
-  if (strip.length < 2 && num(activity.activeProjects) > 0) strip.push(plural(num(activity.activeProjects), "project", "projects"));
-  if (strip.length === 0) strip.push("Your agents are warming up");
+  const cacheHit = tokens && num(tokens.input) > 0 ? `${formatPercent(num(tokens.cacheHitRate))} cache hit` : null;
+  const lines = cobalt.label === "LINES" ? null : linesLabel(git);
+  const topLanguage = stack.label === "TOP LANGUAGES" || !languages[0] ? null : `${languages[0].name} #1`;
+  if (mode === "t3") {
+    if (checkpoints > 0) strip.push(plural(checkpoints, "checkpoint", "checkpoints"));
+    if (messages > 0) strip.push(`${formatCompact(messages)} messages`);
+    if (cacheHit) strip.push(cacheHit);
+    else if (num(activity.pullRequests) > 0) strip.push(plural(num(activity.pullRequests), "PR", "PRs"));
+    if (strip.length < 2 && num(activity.activeProjects) > 0) strip.push(plural(num(activity.activeProjects), "project", "projects"));
+    if (strip.length === 0) strip.push("Your agents are warming up");
+  } else if (mode === "hybrid") {
+    if (checkpoints > 0) strip.push(plural(checkpoints, "checkpoint", "checkpoints"));
+    if (lines) strip.push(lines);
+    if (topLanguage) strip.push(topLanguage);
+    if (cacheHit) strip.push(cacheHit);
+    else if (num(activity.pullRequests) > 0) strip.push(plural(num(activity.pullRequests), "PR", "PRs"));
+    if (messages > 0) strip.push(`${formatCompact(messages)} messages`);
+  } else {
+    strip.push("from Git history");
+    if (lines) strip.push(lines);
+    const busiest = data.git?.busiestDay;
+    if (busiest && typeof busiest.date === "string" && DATE.test(busiest.date) && num(busiest.count) > 0 && orange.value !== formatDayLabel(busiest.date)) {
+      strip.push(`${count(num(busiest.count), COMMITS)} on ${formatDayLabel(busiest.date)}`);
+    }
+    if (topLanguage) strip.push(topLanguage);
+    if (cacheHit) strip.push(cacheHit);
+    if (num(rhythm.currentStreak) > 1) strip.push(`${formatInt(num(rhythm.currentStreak))}-day streak now`);
+  }
+
+  const runsTile: StatTile = gitMode
+    ? {
+        label: "COMMITS",
+        value: formatInt(git.commits),
+        sub: git.activeRepos > 0 ? plural(git.activeRepos, "repo", "repos") : plural(activeDays, "active day", "active days"),
+      }
+    : {
+        label: "AGENT RUNS",
+        value: formatInt(runs),
+        sub: git ? `${plural(threads, "thread", "threads")} · ${plural(git.commits, "commit", "commits")}` : plural(threads, "thread", "threads"),
+      };
 
   return {
+    mode,
     periodLabel: label,
     yearLabel: data.period?.allTime ? "ALL TIME" : label.toUpperCase(),
     handle: String(data.profile?.handle ?? ""),
     badge: String(data.power?.badge ?? ""),
     tier: String(data.power?.tier ?? ""),
-    runs: { label: "AGENT RUNS", value: formatInt(runs), sub: plural(threads, "thread", "threads") },
+    runs: runsTile,
     months,
     peakMonth: argmax(months),
     streak: {
@@ -168,13 +355,17 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
     bestMonth: {
       label: "BEST MONTH",
       value: bestMonthName ?? DASH,
-      sub: bestMonthName ? plural(bestMonthCount, "run", "runs") : "no runs yet",
+      sub: bestMonthName ? count(bestMonthCount, unit) : gitMode ? "no monthly data" : "no runs yet",
     },
     orange,
     cobalt,
     topModel,
     models,
-    metrics: strip.join("  ·  "),
+    stack,
+    git,
+    rhythmUnit,
+    metricsSegments: strip,
+    metrics: strip.join(METRICS_SEPARATOR),
     activeDaysLabel: plural(activeDays, "active day", "active days"),
     costVisible: showCost,
   };

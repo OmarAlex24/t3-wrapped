@@ -135,6 +135,97 @@ function addDemoModelsAndProviders(raw: RawAggregates): void {
   for (const [provider, runs] of providers) raw.providerRuns[provider] = runs;
 }
 
+const DEMO_COMMIT_HOUR_WEIGHTS = [
+  0.08, 0.04, 0.02, 0.01, 0.01, 0.02, 0.05, 0.16,
+  0.42, 0.72, 0.95, 0.9, 0.55, 0.62, 0.82, 0.96,
+  1.0, 0.88, 0.68, 0.58, 0.72, 0.9, 0.72, 0.32,
+] as const;
+
+function addDemoGit(raw: RawAggregates, year: number, timezone: string): void {
+  const repoNames = [
+    "atlas-api",
+    "nebula-web",
+    "orbit-mobile",
+    "quartz-infra",
+    "pixel-docs",
+    "drift-shell",
+    "nova-sync",
+    "cedar-cli",
+    "ember-store",
+    "falcon-edge",
+    "mosaic-ai",
+    "beacon-auth",
+    "terra-kit",
+    "echo-lab",
+  ] as const;
+  const repoCommits = [230, 190, 160, 140, 120, 105, 95, 85, 75, 65, 55, 45, 35, 20] as const;
+
+  const random = mulberry32(year * 1_000_033 + 97);
+  const dayCount = Math.min(335, 365 + (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 1 : 0));
+  const weekdayBase = [1.35, 1.3, 1.25, 1.2, 1.0, 0.35, 0.25] as const;
+  const weights: number[] = [];
+  for (let dayIndex = 0; dayIndex < dayCount; dayIndex += 1) {
+    const date = dateForYearDay(year, dayIndex);
+    const weekday = (new Date(`${date}T00:00:00.000Z`).getUTCDay() + 6) % 7;
+    // Deterministic jitter keeps the year organic while the weekday shape does most of the work.
+    // Rest days are intentional: a believable year has quiet weekends and the occasional offline weekday.
+    const jitter = random();
+    const restDay =
+      weekday === 5
+        ? jitter < 0.45
+        : weekday === 6
+          ? jitter < 0.75
+          : jitter < 0.025;
+    weights.push(restDay ? 0 : weekdayBase[weekday]! * (0.72 + random() * 0.56));
+  }
+  const commitsByDay = apportion(1420, weights);
+
+  const commitSlots: Record<string, number> = {};
+  for (const [dayIndex, count] of commitsByDay.entries()) {
+    if (count <= 0) continue;
+    const date = dateForYearDay(year, dayIndex);
+    const y = Number(date.slice(0, 4));
+    const month = Number(date.slice(5, 7));
+    const day = Number(date.slice(8, 10));
+    const weekday = (new Date(`${date}T00:00:00.000Z`).getUTCDay() + 6) % 7;
+    const weekend = weekday >= 5;
+    const hourWeights = DEMO_COMMIT_HOUR_WEIGHTS.map((weight, hour) => {
+      if (!weekend) return weight;
+      if (hour >= 7 && hour <= 10) return weight * 0.35;
+      if (hour >= 13 && hour <= 18) return weight * 1.2;
+      return weight;
+    });
+    const hourTotal = sum(hourWeights);
+    for (let commit = 0; commit < count; commit += 1) {
+      let ticket = random() * hourTotal;
+      let hour = 0;
+      while (hour < 23 && ticket >= hourWeights[hour]!) {
+        ticket -= hourWeights[hour]!;
+        hour += 1;
+      }
+      const quarter = Math.floor(random() * 4);
+      const ms = zonedTimeToUtcMs(y, month, day, hour, quarter * 15, timezone);
+      addNumber(commitSlots, String(slotIndexForMs(ms)), 1);
+    }
+  }
+
+  raw.git = {
+    commits: 1420,
+    linesAdded: 142_000,
+    linesDeleted: 38_000,
+    commitSlots,
+    repoCommits: Object.fromEntries(repoNames.map((name, index) => [name, repoCommits[index]!])),
+    activeRepos: 14,
+    languages: {
+      TypeScript: 104_400,
+      Rust: 27_000,
+      Swift: 19_800,
+      Python: 16_200,
+      Go: 12_600,
+    },
+  };
+}
+
 /**
  * Deterministic showcase aggregates. The 2026 shape intentionally tracks the public fixture's
  * headline numbers; other years reuse the same activity shape but remain deterministic.
@@ -166,5 +257,6 @@ export function buildDemoRaw(year: number, timezone = "America/Los_Angeles"): Ra
   addDemoProjects(raw);
   addDemoModelsAndProviders(raw);
   addDemoActivitySlots(raw, year, timezone);
+  addDemoGit(raw, year, timezone);
   return raw;
 }

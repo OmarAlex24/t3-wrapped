@@ -23,6 +23,21 @@ export interface RawProjectStats {
   threads: number;
 }
 
+export interface RawGit {
+  /** Unique non-merge commits after global SHA dedupe. */
+  commits: number;
+  linesAdded: number;
+  linesDeleted: number;
+  /** UTC 15-minute slot index (stringified) to commit count. */
+  commitSlots: Record<string, number>;
+  /** Repository basename to counted commits. Basename collisions are merged; `activeRepos` counts distinct repositories. */
+  repoCommits: Record<string, number>;
+  /** Distinct repositories with at least one counted commit. */
+  activeRepos: number;
+  /** Display language name to added+deleted lines. */
+  languages: Record<string, number>;
+}
+
 export interface RawCounters {
   runs: number;
   threads: number;
@@ -38,10 +53,20 @@ export interface RawAggregates {
   demo: boolean;
   stateDb: "v2" | "legacy" | "none";
   hasUsageCache: boolean;
-  /** UTC 15-minute slot index (stringified) to activity count. The scanner chooses the correct activity unit. */
+  /** UTC 15-minute slot index (stringified) to agent run count. */
   activitySlots: Record<string, number>;
   /** Usage-record slots before the per-directory fallback decision; retained for merging/debugging but not directly reported. */
   usageSlots: Record<string, number>;
+  /**
+   * User-turn slots from the legacy database and from v2 messages. Within one data directory the
+   * two tables can hold the same migrated rows, so they combine per slot with max. Separate data
+   * directories are separate machines and add up, like runs do.
+   */
+  preV2TurnSlots: Record<string, number>;
+  /** True when token totals came directly from provider transcripts in the wiped-database fallback. */
+  transcriptTokensRecovered: boolean;
+  /** Local Git activity, or null when Git scanning was disabled/failed or found no commits. */
+  git: RawGit | null;
   counters: RawCounters;
   /** Project id within one scan to aggregate. Merge prefixes keys with the machine index to avoid collisions. */
   projects: Record<string, RawProjectStats>;
@@ -68,6 +93,9 @@ export function emptyRawAggregates(): RawAggregates {
     hasUsageCache: false,
     activitySlots: {},
     usageSlots: {},
+    preV2TurnSlots: {},
+    transcriptTokensRecovered: false,
+    git: null,
     counters: {
       runs: 0,
       threads: 0,
@@ -119,6 +147,33 @@ function mergeNumberRecord(target: Record<string, number>, source: Record<string
   for (const [key, value] of Object.entries(source)) addNumber(target, key, value);
 }
 
+function mergeGit(a: RawGit | null, b: RawGit | null): RawGit | null {
+  if (a === null) {
+    if (b === null) return null;
+    return {
+      ...b,
+      commitSlots: { ...b.commitSlots },
+      repoCommits: { ...b.repoCommits },
+      languages: { ...b.languages },
+    };
+  }
+  const merged: RawGit = {
+    ...a,
+    commitSlots: { ...a.commitSlots },
+    repoCommits: { ...a.repoCommits },
+    languages: { ...a.languages },
+  };
+  if (b === null) return merged;
+  merged.commits += b.commits;
+  merged.linesAdded += b.linesAdded;
+  merged.linesDeleted += b.linesDeleted;
+  merged.activeRepos += b.activeRepos;
+  mergeNumberRecord(merged.commitSlots, b.commitSlots);
+  mergeNumberRecord(merged.repoCommits, b.repoCommits);
+  mergeNumberRecord(merged.languages, b.languages);
+  return merged;
+}
+
 /** Combines already-scanned data directories. Project keys are machine-scoped so equal ids cannot collide. */
 export function mergeRaw(parts: readonly RawAggregates[]): RawAggregates {
   const merged = emptyRawAggregates();
@@ -131,6 +186,9 @@ export function mergeRaw(parts: readonly RawAggregates[]): RawAggregates {
     }
     mergeNumberRecord(merged.activitySlots, part.activitySlots);
     mergeNumberRecord(merged.usageSlots, part.usageSlots);
+    mergeNumberRecord(merged.preV2TurnSlots, part.preV2TurnSlots);
+    merged.transcriptTokensRecovered ||= part.transcriptTokensRecovered;
+    merged.git = mergeGit(merged.git, part.git);
     mergeNumberRecord(merged.modelRuns, part.modelRuns);
     mergeNumberRecord(merged.providerRuns, part.providerRuns);
     mergeNumberRecord(merged.usageTokenModels, part.usageTokenModels);

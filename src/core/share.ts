@@ -12,7 +12,8 @@ export class WrappedDataError extends Error {
 const MAX_COMPRESSED_PAYLOAD_CHARS = 128 * 1024;
 const MAX_DECOMPRESSED_BYTES = 256 * 1024;
 const STATE_DB_CODES = ["v2", "legacy", "none"] as const;
-const TOKEN_SOURCE_CODES = ["usage-cache", "provider-turns", "none"] as const;
+const TOKEN_SOURCE_CODES = ["usage-cache", "provider-turns", "none", "transcripts"] as const;
+const RHYTHM_UNIT_CODES = ["agent", "commits"] as const;
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 function fail(message: string): never {
@@ -204,6 +205,9 @@ export function validateWrappedData(value: unknown): WrappedData {
   }
 
   const rhythm = record(field(root, "rhythm", "wrapped data"), "rhythm");
+  if (Object.hasOwn(rhythm, "unit") && !RHYTHM_UNIT_CODES.includes(rhythm.unit as never)) {
+    fail("rhythm.unit is invalid");
+  }
   const longest = record(field(rhythm, "longestStreak", "rhythm"), "rhythm.longestStreak");
   nonNegativeNumber(field(longest, "days", "rhythm.longestStreak"), "rhythm.longestStreak.days");
   for (const key of ["start", "end"] as const) {
@@ -278,6 +282,34 @@ export function validateWrappedData(value: unknown): WrappedData {
   stringValue(field(power, "badge", "power"), "power.badge", 64);
   numberValue(field(power, "score", "power"), "power.score", { integer: true, min: 0, max: 100 });
   stringValue(field(power, "tagline", "power"), "power.tagline", 160);
+
+  if (Object.hasOwn(root, "git") && root.git !== undefined && root.git !== null) {
+    const git = record(root.git, "git");
+    for (const key of ["commits", "linesAdded", "linesDeleted", "activeRepos"] as const) {
+      nonNegativeNumber(field(git, key, "git"), `git.${key}`);
+    }
+    const languages = arrayValue(field(git, "languages", "git"), "git.languages", 5);
+    for (const [index, entry] of languages.entries()) {
+      const language = record(entry, `git.languages[${index}]`);
+      stringValue(field(language, "name", `git.languages[${index}]`), `git.languages[${index}].name`, 64);
+      nonNegativeNumber(field(language, "lines", `git.languages[${index}]`), `git.languages[${index}].lines`);
+      numberValue(field(language, "share", `git.languages[${index}]`), `git.languages[${index}].share`, { min: 0, max: 1 });
+    }
+    const topRepos = arrayValue(field(git, "topRepos", "git"), "git.topRepos", 5);
+    for (const [index, entry] of topRepos.entries()) {
+      const repo = record(entry, `git.topRepos[${index}]`);
+      stringValue(field(repo, "name", `git.topRepos[${index}]`), `git.topRepos[${index}].name`, 64);
+      nonNegativeNumber(field(repo, "commits", `git.topRepos[${index}]`), `git.topRepos[${index}].commits`);
+    }
+    numberArray(field(git, "months", "git"), "git.months", 12);
+    numberArray(field(git, "weekdays", "git"), "git.weekdays", 7);
+    numberArray(field(git, "hours", "git"), "git.hours", 24);
+    const gitBusiest = nullableObject(field(git, "busiestDay", "git"), "git.busiestDay");
+    if (gitBusiest !== null) {
+      localDate(field(gitBusiest, "date", "git.busiestDay"), "git.busiestDay.date");
+      nonNegativeNumber(field(gitBusiest, "count", "git.busiestDay"), "git.busiestDay.count");
+    }
+  }
 
   return value as WrappedData;
 }
@@ -411,7 +443,7 @@ function modelFromTuple(value: unknown, path: string) {
 }
 
 function compactWrappedData(data: WrappedData): unknown {
-  return {
+  const compact: Record<string, unknown> = {
     v: 1,
     gv: data.generator.version,
     g: data.generatedAt,
@@ -486,6 +518,25 @@ function compactWrappedData(data: WrappedData): unknown {
     pr: data.providers.map((provider) => [provider.id, provider.name, provider.runs, provider.share]),
     pw: [data.power.tier, data.power.badge, data.power.score, data.power.tagline],
   };
+  if (data.rhythm.unit !== undefined) compact.ru = RHYTHM_UNIT_CODES.indexOf(data.rhythm.unit);
+  if (data.git !== undefined) {
+    compact.gi =
+      data.git === null
+        ? null
+        : [
+            data.git.commits,
+            data.git.linesAdded,
+            data.git.linesDeleted,
+            data.git.activeRepos,
+            data.git.languages.map((language) => [language.name, language.lines, language.share]),
+            data.git.topRepos.map((repo) => [repo.name, repo.commits]),
+            data.git.months,
+            data.git.weekdays,
+            data.git.hours,
+            data.git.busiestDay === null ? null : [data.git.busiestDay.date, data.git.busiestDay.count],
+          ];
+  }
+  return compact;
 }
 
 function tuple(value: unknown, path: string, length: number): unknown[] {
@@ -532,7 +583,7 @@ function expandWrappedData(value: unknown): unknown {
   const modelsList = (input: unknown, path: string) =>
     arrayValue(input, path, 5).map((entry, index) => modelFromTuple(entry, `${path}[${index}]`));
 
-  return {
+  const expanded: Record<string, unknown> = {
     schemaVersion: WRAPPED_SCHEMA_VERSION,
     generator: { name: "t3-wrapped", version: stringValue(field(compact, "gv", "share payload"), "gv", 32) },
     generatedAt: field(compact, "g", "share payload"),
@@ -622,6 +673,41 @@ function expandWrappedData(value: unknown): unknown {
     }),
     power: { tier: pw[0], badge: pw[1], score: pw[2], tagline: pw[3] },
   };
+
+  if (Object.hasOwn(compact, "ru")) {
+    const unit = RHYTHM_UNIT_CODES[nonNegativeNumber(compact.ru, "ru")];
+    if (unit === undefined) fail("ru is invalid");
+    (expanded.rhythm as Record<string, unknown>).unit = unit;
+  }
+  if (Object.hasOwn(compact, "gi")) {
+    if (compact.gi === null) {
+      expanded.git = null;
+    } else {
+      const git = tuple(compact.gi, "gi", 10);
+      const languageList = arrayValue(git[4], "gi[4]", 5).map((entry, index) => {
+        const language = tuple(entry, `gi[4][${index}]`, 3);
+        return { name: language[0], lines: language[1], share: language[2] };
+      });
+      const repoList = arrayValue(git[5], "gi[5]", 5).map((entry, index) => {
+        const repo = tuple(entry, `gi[5][${index}]`, 2);
+        return { name: repo[0], commits: repo[1] };
+      });
+      const busiest = nullableTuple(git[9], "gi[9]", 2);
+      expanded.git = {
+        commits: git[0],
+        linesAdded: git[1],
+        linesDeleted: git[2],
+        activeRepos: git[3],
+        languages: languageList,
+        topRepos: repoList,
+        months: git[6],
+        weekdays: git[7],
+        hours: git[8],
+        busiestDay: busiest === null ? null : { date: busiest[0], count: busiest[1] },
+      };
+    }
+  }
+  return expanded;
 }
 
 /** Compresses a report into a base64url payload suitable for a URL fragment. */

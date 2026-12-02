@@ -1,3 +1,4 @@
+import { validateWrappedData } from "../src/core/share";
 import { describe, expect, it } from "vitest";
 
 import { displayModelName, normalizeModelId, normalizeProvider } from "../src/core/names";
@@ -258,5 +259,180 @@ describe("raw merging", () => {
     const data = build(merged);
     expect(data.projects[0]).toMatchObject({ name: "atlas", runs: 3, threads: 2 });
     expect(data.activity.activeProjects).toBe(1);
+  });
+});
+
+describe("phase 2 multi-source activity", () => {
+  function slot(day: number, hour = 0, minute = 0): string {
+    return slotForLocal(2026, 1, day, hour, minute, "UTC");
+  }
+
+  function gitRaw(overrides: Partial<NonNullable<RawAggregates["git"]>> = {}): NonNullable<RawAggregates["git"]> {
+    return {
+      commits: 0,
+      linesAdded: 0,
+      linesDeleted: 0,
+      commitSlots: {},
+      languages: {},
+      repoCommits: {},
+      activeRepos: 0,
+      ...overrides,
+    };
+  }
+
+  it("uses day-level precedence runs, then pre-v2 turns, then distinct usage slots without mixing units", () => {
+    const raw = emptyRawAggregates();
+    raw.machines = 1;
+    raw.stateDb = "v2";
+    raw.counters.runs = 2;
+    raw.activitySlots = { [slot(2, 0, 0)]: 2 };
+    raw.preV2TurnSlots = { [slot(2, 0, 0)]: 5, [slot(2, 0, 15)]: 5 };
+    raw.usageSlots = { [slot(2, 0, 0)]: 100, [slot(2, 0, 15)]: 100, [slot(2, 0, 30)]: 100 };
+    raw.git = gitRaw({ commits: 3, commitSlots: { [slot(2, 1, 0)]: 3 } });
+
+    const withRuns = build(raw, { nowMs: Date.UTC(2026, 0, 31) });
+    expect(withRuns.activity.runs).toBe(2);
+    expect(withRuns.rhythm.months[0]).toBe(2);
+    expect(withRuns.heatmap.counts[1]).toBe(5);
+    expect(withRuns.rhythm.unit).toBe("agent");
+
+    raw.activitySlots = {};
+    const withMessages = build(raw, { nowMs: Date.UTC(2026, 0, 31) });
+    expect(withMessages.rhythm.months[0]).toBe(10);
+    expect(withMessages.heatmap.counts[1]).toBe(13);
+
+    raw.preV2TurnSlots = {};
+    const withUsage = build(raw, { nowMs: Date.UTC(2026, 0, 31) });
+    expect(withUsage.rhythm.months[0]).toBe(3);
+    expect(withUsage.heatmap.counts[1]).toBe(6);
+    expect(withUsage.activity.activeDays).toBe(1);
+  });
+
+  it("lets usage-only and commit-only days extend streaks and active days", () => {
+    const raw = emptyRawAggregates();
+    raw.machines = 1;
+    raw.stateDb = "v2";
+    raw.usageSlots = { [slot(5, 12, 0)]: 500, [slot(5, 12, 15)]: 700 };
+    raw.git = gitRaw({ commits: 1, commitSlots: { [slot(6, 12, 0)]: 1 }, activeRepos: 1 });
+    const data = build(raw, { nowMs: Date.UTC(2026, 0, 31) });
+    expect(data.activity.activeDays).toBe(2);
+    expect(data.rhythm.longestStreak).toEqual({ days: 2, start: "2026-01-05", end: "2026-01-06" });
+    expect(data.heatmap.counts[4]).toBe(2);
+    expect(data.heatmap.counts[5]).toBe(1);
+    expect(data.rhythm.unit).toBe("agent");
+  });
+
+  it("uses the maximum per-source heatmap rank so heavy usage lights a low-run day", () => {
+    const raw = emptyRawAggregates();
+    raw.machines = 1;
+    raw.stateDb = "v2";
+    for (let day = 1; day <= 19; day += 1) {
+      raw.activitySlots[slot(day, 12, 0)] = day;
+      raw.counters.runs += day;
+    }
+    raw.usageSlots = { [slot(20, 12, 0)]: 1000 };
+    for (let day = 1; day <= 19; day += 1) raw.usageSlots[slot(day, 12, 0)] = 10;
+    const data = build(raw, { nowMs: Date.UTC(2026, 0, 31) });
+    expect(data.heatmap.counts[19]).toBe(1);
+    expect(data.heatmap.levels[19]).toBe(4);
+    expect(data.heatmap.levels[19]).toBeGreaterThan(data.heatmap.levels[0]!);
+  });
+
+  it("falls back rhythm fields and power scoring to commits in Git-only mode", () => {
+    const raw = emptyRawAggregates();
+    raw.machines = 1;
+    raw.git = gitRaw({
+      commits: 2500,
+      commitSlots: { [slot(1, 10, 0)]: 1200, [slot(2, 10, 0)]: 1300 },
+      activeRepos: 4,
+    });
+    const data = build(raw, { nowMs: Date.UTC(2026, 0, 31) });
+    expect(data.rhythm.unit).toBe("commits");
+    expect(data.rhythm.months[0]).toBe(2500);
+    expect(data.activity.activeDays).toBe(2);
+    expect(data.power.score).toBeGreaterThan(0);
+    expect(data.power.tier).not.toBe("First Spark");
+    expect(computePower({ runs: 0, activeDays: 2, longestStreakDays: 2, subagents: 0, tokens: null, commits: 2500 }).score)
+      .toBe(data.power.score);
+  });
+
+  it("projects language shares and top repositories, redacting basenames under private mode", () => {
+    const raw = emptyRawAggregates();
+    raw.machines = 1;
+    raw.git = gitRaw({
+      commits: 8,
+      linesAdded: 800,
+      linesDeleted: 200,
+      activeRepos: 3,
+      languages: { TypeScript: 580, Rust: 200, Python: 100, Go: 60, Swift: 40, Shell: 20 },
+      repoCommits: { "secret-alpha": 5, "secret-beta": 2, "secret-gamma": 1 },
+    });
+    const data = build(raw);
+    expect(data.git?.languages[0]).toMatchObject({ name: "TypeScript", share: 0.58 });
+    expect(data.git?.languages).toHaveLength(5);
+    expect(data.git?.topRepos).toEqual([
+      { name: "secret-alpha", commits: 5 },
+      { name: "secret-beta", commits: 2 },
+      { name: "secret-gamma", commits: 1 },
+    ]);
+
+    const privateData = build(raw, { projectsRedacted: true });
+    expect(privateData.git?.topRepos.map((repo) => repo.name)).toEqual(["Repo #1", "Repo #2", "Repo #3"]);
+    expect(JSON.stringify(privateData)).not.toContain("secret-alpha");
+  });
+
+  it("keeps an all-time report valid when a commit is stamped at the Unix epoch", () => {
+    const raw = emptyRawAggregates();
+    raw.git = {
+      commits: 2,
+      linesAdded: 2,
+      linesDeleted: 0,
+      commitSlots: { "0": 1, [String(Math.floor(Date.UTC(2026, 4, 1, 12) / 900_000))]: 1 },
+      repoCommits: { repo: 2 },
+      activeRepos: 1,
+      languages: { TypeScript: 2 },
+    };
+    const data = buildWrapped(raw, {
+      year: 2026,
+      allTime: true,
+      timezone: "America/Los_Angeles",
+      nowMs: Date.UTC(2026, 11, 1),
+      handle: "t",
+    });
+    expect(data.period).toMatchObject({ year: 2026, start: "2026-05-01" });
+    expect(() => validateWrappedData(JSON.parse(JSON.stringify(data)))).not.toThrow();
+  });
+
+  it("merges raw git aggregates by summing totals and slot counts", () => {
+    const a = emptyRawAggregates();
+    const b = emptyRawAggregates();
+    a.git = gitRaw({
+      commits: 2,
+      linesAdded: 20,
+      linesDeleted: 4,
+      commitSlots: { "10": 1 },
+      languages: { TypeScript: 20 },
+      repoCommits: { one: 2 },
+      activeRepos: 1,
+    });
+    b.git = gitRaw({
+      commits: 3,
+      linesAdded: 30,
+      linesDeleted: 6,
+      commitSlots: { "10": 2, "11": 1 },
+      languages: { TypeScript: 10, Rust: 20 },
+      repoCommits: { two: 3 },
+      activeRepos: 1,
+    });
+    const merged = mergeRaw([a, b]);
+    expect(merged.git).toMatchObject({
+      commits: 5,
+      linesAdded: 50,
+      linesDeleted: 10,
+      activeRepos: 2,
+      commitSlots: { "10": 3, "11": 1 },
+      languages: { TypeScript: 30, Rust: 20 },
+      repoCommits: { one: 2, two: 3 },
+    });
   });
 });

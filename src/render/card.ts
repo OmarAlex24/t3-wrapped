@@ -1,8 +1,8 @@
 import { CARD_SIZES, DEFAULT_CARD_OPTIONS, SITE_URL, type CardOptions, type WrappedData } from "../contract";
 import { avatarDotsSvg, resolveAvatar } from "./avatar";
-import { buildCardModel, num, type CardModel, type StatTile } from "./model";
+import { METRICS_SEPARATOR, buildCardModel, num, type CardModel, type StatTile } from "./model";
 import { getTheme, type Theme, type TileStyle } from "./themes";
-import { FONT_FACES, escapeXml, fitText, type FontKey } from "./text";
+import { FONT_FACES, escapeXml, fitSegments, fitText, type FontKey } from "./text";
 
 interface Box {
   x: number;
@@ -372,15 +372,16 @@ function smallTile(ctx: Ctx, box: Box, style: TileStyle, stat: StatTile, withSpa
 }
 
 function modelsTile(ctx: Ctx, box: Box, compact: boolean): string {
-  const { s, theme, model } = ctx;
+  const { s, theme } = ctx;
+  const bar = ctx.model.stack;
   const pad = 34 * s;
   const inner = box.w - pad * 2;
   const out = [surface(ctx, box)];
   const headBase = box.y + pad + 22 * s;
-  out.push(label(ctx, "TOP MODELS", box.x + pad, headBase, theme.muted, "start", inner / 2));
-  if (model.topModel) {
+  out.push(label(ctx, bar.label, box.x + pad, headBase, theme.muted, "start", inner / 2));
+  if (bar.top) {
     out.push(
-      fitted(model.topModel, {
+      fitted(bar.top, {
         x: box.x + box.w - pad,
         y: headBase + 4 * s,
         font: theme.display,
@@ -399,12 +400,12 @@ function modelsTile(ctx: Ctx, box: Box, compact: boolean): string {
   ctx.defs.push(
     `<clipPath id="${clip}"><rect x="${r(box.x + pad)}" y="${r(barY)}" width="${r(inner)}" height="${r(barH)}" rx="${r(barH / 2)}"/></clipPath>`,
   );
-  if (model.models.length === 0) {
+  if (bar.slices.length === 0) {
     out.push(
       `<rect x="${r(box.x + pad)}" y="${r(barY)}" width="${r(inner)}" height="${r(barH)}" rx="${r(barH / 2)}" fill="${theme.surfaceBorder}"/>`,
     );
     out.push(
-      text("No model activity yet", {
+      text(bar.empty, {
         x: box.x + pad,
         y: barY + barH + 44 * s,
         font: "mono500",
@@ -417,9 +418,9 @@ function modelsTile(ctx: Ctx, box: Box, compact: boolean): string {
   const gap = 4 * s;
   let x = box.x + pad;
   const segs: string[] = [];
-  model.models.forEach((slice, i) => {
+  bar.slices.forEach((slice, i) => {
     const w = slice.fill * inner;
-    const last = i === model.models.length - 1;
+    const last = i === bar.slices.length - 1;
     const drawW = last ? box.x + pad + inner - x : Math.max(0, w - gap);
     segs.push(`<rect x="${r(x)}" y="${r(barY)}" width="${r(drawW)}" height="${r(barH)}" fill="${theme.series[i] ?? theme.muted}"/>`);
     x += w;
@@ -435,7 +436,7 @@ function modelsTile(ctx: Ctx, box: Box, compact: boolean): string {
   let ly = barY + barH + 42 * s;
   const maxRows = 2;
   let row = 0;
-  for (const [i, slice] of model.models.entries()) {
+  for (const [i, slice] of bar.slices.entries()) {
     const pct = `${Math.round(slice.share * 100) || "<1"}%`;
     const pctW = fitText(pct, { font: "mono800", maxWidth: 999, maxSize: size }).width;
     const name = fitText(slice.name, { font: "mono500", maxWidth: Math.min(inner * 0.55, 320 * s), maxSize: size, minSize: size });
@@ -683,13 +684,14 @@ function storyLayout(ctx: Ctx): string {
   const r5 = { y: r4.y + r4.h + gap, h: 226 };
   out.push(heatmapTile(ctx, { x: M, y: r5.y, w: CW, h: r5.h }));
   const stripBase = r5.y + r5.h + 56;
+  const stripSize = 25;
   out.push(
-    fitted(ctx.model.metrics, {
+    fitted(fitSegments(ctx.model.metricsSegments, METRICS_SEPARATOR, "mono500", stripSize, CW), {
       x: W / 2,
       y: stripBase,
       font: "mono500",
       maxWidth: CW,
-      maxSize: 25,
+      maxSize: stripSize,
       minSize: 15,
       fill: theme.muted,
       anchor: "middle",

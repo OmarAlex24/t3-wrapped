@@ -2,7 +2,7 @@ import { useId, type CSSProperties, type ReactNode } from "react";
 import type { WrappedData } from "../../../src/contract";
 import { formatCompact, formatDayLabel, formatHour, formatInt, formatPercent, formatUsd } from "../../../src/core/format";
 import { avatarDotPaths, resolveAvatar, type CardModel } from "../../../src/render/index";
-import { num, numbers } from "../../../src/render/model";
+import { gitSummary, num, numbers } from "../../../src/render/model";
 import { measureText, type FontKey } from "../../../src/render/text";
 import { useCountUp } from "./hooks";
 
@@ -18,9 +18,9 @@ export interface SlideProps {
 const CONTENT_CQW = 86;
 
 /** Font size in cqw that fits `text` on one line, capped at `max`. Uses the bundled glyph metrics. */
-function fit(text: string, font: FontKey, max: number, available = CONTENT_CQW, tracking = -0.035): CSSProperties {
+function fit(text: string, font: FontKey, max: number, available = CONTENT_CQW, tracking = -0.035, min = 0): CSSProperties {
   const em = measureText(text, font, 1, tracking);
-  const size = em > 0 ? Math.min(max, (available * 0.97) / em) : max;
+  const size = Math.max(min, em > 0 ? Math.min(max, (available * 0.97) / em) : max);
   return { fontSize: `${Math.floor(size * 10) / 10}cqw` };
 }
 
@@ -94,6 +94,7 @@ function Bars({ values, highlight, labels }: { values: number[]; highlight: numb
 
 function Intro({ data, model }: SlideProps) {
   const allTime = Boolean(data.period?.allTime);
+  const place = model.mode === "git" ? "code" : "T3 Code";
   return (
     <div className="slide__body slide__body--center">
       <p className="eyebrow rise" style={d(0)}>
@@ -106,12 +107,12 @@ function Intro({ data, model }: SlideProps) {
         {allTime ? (
           <>
             <span className="rise" style={d(2)}>Your</span> <span className="rise hl hl--0" style={d(3)}>all-time</span>{" "}
-            <span className="rise" style={d(4)}>T3 Code</span>
+            <span className="rise" style={d(4)}>{place}</span>
           </>
         ) : (
           <>
             <span className="rise" style={d(2)}>Your</span> <span className="rise hl hl--0" style={d(3)}>{model.periodLabel}</span>{" "}
-            <span className="rise" style={d(4)}>in T3 Code</span>
+            <span className="rise" style={d(4)}>in {place}</span>
           </>
         )}
       </h1>
@@ -209,9 +210,10 @@ function Rhythm({ data, model, font }: SlideProps) {
           </div>
         ))}
       </div>
-      {busiest && num(busiest.count) > 0 ? (
+      {busiest && num(busiest.count) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(busiest.date)) ? (
         <p className="small rise" style={d(8)}>
-          Busiest day: <strong>{formatDayLabel(busiest.date)}</strong>, {formatInt(num(busiest.count))} runs
+          Busiest day: <strong>{formatDayLabel(busiest.date)}</strong>
+          {model.rhythmUnit ? `, ${formatInt(num(busiest.count))} ${num(busiest.count) === 1 ? model.rhythmUnit.one : model.rhythmUnit.many}` : null}
         </p>
       ) : null}
       {hours.some((h) => h > 0) ? (
@@ -342,7 +344,8 @@ function Models({ data, model, font }: SlideProps) {
       </p>
       {top ? (
         <p className="lede rise" style={d(3)}>
-          ran <strong>{formatPercent(top.share)}</strong> of your agent runs.
+          {num(data.activity?.runs) > 0 ? "ran" : "took"} <strong>{formatPercent(top.share)}</strong> of your agent{" "}
+          {num(data.activity?.runs) > 0 ? "runs" : "sessions"}.
         </p>
       ) : null}
       <div className="slide__fill" />
@@ -368,6 +371,107 @@ function Models({ data, model, font }: SlideProps) {
               <strong>{p.name}</strong> {formatPercent(num(p.share))}
             </span>
           ))}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The neon stacked bar from the card, with a legend that carries the text for screen readers. */
+function StackBar({ slices }: { slices: CardModel["models"] }) {
+  return (
+    <>
+      <div className="stackbar" aria-hidden="true">
+        {slices.map((slice, i) => (
+          <span className={`stackbar__seg dot--${i}`} style={{ flexGrow: slice.fill }} key={`${slice.name}-${i}`} />
+        ))}
+      </div>
+      <ul className="legend">
+        {slices.map((slice, i) => (
+          <li className="legend__item" key={`${slice.name}-${i}`}>
+            <span className={`dot dot--${i}`} />
+            <span className="legend__name">{slice.name}</span>
+            <strong>{formatPercent(slice.share)}</strong>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function Shipped({ model, font }: SlideProps) {
+  const git = model.git;
+  if (!git) return null;
+  const repos = git.activeRepos;
+  const top = git.languages[0];
+  const added = `+${formatCompact(git.linesAdded)}`;
+  const removed = `-${formatCompact(git.linesDeleted)}`;
+  // One size for both, so the pair keeps a shared baseline.
+  const deltaSize = fit(longest(added, removed), font, 8.4, 34);
+  const peakMonth = git.months.indexOf(Math.max(...git.months));
+  const hasMonths = git.months.some((count) => count > 0);
+  return (
+    <div className="slide__body">
+      <p className="eyebrow rise" style={d(0)}>
+        Code shipped
+      </p>
+      <p className="lede rise" style={d(1)}>
+        {model.mode === "hybrid" ? "And in Git, you landed" : "You shipped"}
+      </p>
+      <p className="giant rise" style={{ ...d(2), ...fit(formatInt(git.commits), font, 26) }}>
+        <CountUp value={git.commits} />
+      </p>
+      <p className="lede rise" style={d(3)}>
+        {git.commits === 1 ? "commit" : "commits"}
+        {repos > 0 ? (
+          <>
+            {" "}
+            across <strong>{formatInt(repos)}</strong> {repos === 1 ? "repo" : "repos"}
+          </>
+        ) : null}
+        .
+      </p>
+      {git.linesAdded + git.linesDeleted > 0 ? (
+        <div className="duo">
+          {git.linesAdded > 0 ? (
+            <div className="duo__item rise" style={d(4)}>
+              <span className="big delta--add" style={deltaSize}>
+                {added}
+              </span>
+              <span className="small">{git.linesAdded === 1 ? "line added" : "lines added"}</span>
+            </div>
+          ) : null}
+          {git.linesDeleted > 0 ? (
+            <div className="duo__item rise" style={d(5)}>
+              <span className="big delta--del" style={deltaSize}>
+                {removed}
+              </span>
+              <span className="small">{git.linesDeleted === 1 ? "line removed" : "lines removed"}</span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {hasMonths ? (
+        <div className="chart chart--short rise" style={d(6)}>
+          <Bars values={git.months} highlight={peakMonth} labels={MONTH_INITIALS} />
+        </div>
+      ) : (
+        <div className="slide__fill" />
+      )}
+      {top ? (
+        <div className="languages rise" style={d(7)}>
+          <div className="languages__head">
+            <span className="fact__label">Top languages</span>
+            <strong style={fit(top.name, font, 6, 52, -0.01, 4)}>{top.name}</strong>
+          </div>
+          <StackBar slices={git.languages} />
+        </div>
+      ) : null}
+      {git.topRepo ? (
+        <p className="chip chip--row rise" style={d(8)}>
+          <span>Most commits:</span>
+          <strong className="chip__name">{git.topRepo.name}</strong>
+          <span>· {formatInt(git.topRepo.commits)}</span>
         </p>
       ) : null}
     </div>
@@ -409,11 +513,12 @@ function Power({ data, model, font }: SlideProps) {
   );
 }
 
-/** Slides 1..7. The finale is rendered by the story itself because it owns the controls. */
+/** Slides 1..8. The finale is rendered by the story itself because it owns the controls. */
 export function buildSlides(data: WrappedData): SlideDef[] {
   const a = data.activity;
   const slides: SlideDef[] = [{ id: "intro", tone: null, render: (p) => <Intro {...p} /> }];
   if (num(a?.runs) > 0) slides.push({ id: "runs", tone: 0, render: (p) => <Runs {...p} /> });
+  if (gitSummary(data)) slides.push({ id: "shipped", tone: null, render: (p) => <Shipped {...p} /> });
   const rhythm = data.rhythm;
   if (num(rhythm?.longestStreak?.days) > 0 || rhythm?.peakHour || rhythm?.bestWeekday) {
     slides.push({ id: "rhythm", tone: 1, render: (p) => <Rhythm {...p} /> });

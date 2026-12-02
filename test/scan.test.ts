@@ -478,7 +478,7 @@ describe("SQLite scanning", () => {
     expect(json).not.toContain("http");
   });
 
-  it("scans a legacy database with user messages as the activity unit", async () => {
+  it("scans a legacy database with user turns as the activity unit", async () => {
     const dir = tempDir();
     const db = await createLegacyDatabase(dir);
     insertProject(db, "p1", "legacy-project");
@@ -491,7 +491,36 @@ describe("SQLite scanning", () => {
     expect(raw.stateDb).toBe("legacy");
     expect(raw.counters.userMessages).toBe(1);
     expect(raw.counters.assistantMessages).toBe(1);
-    expect(Object.values(raw.activitySlots).reduce((a, b) => a + b, 0)).toBe(1);
+    expect(raw.activitySlots).toEqual({});
+    expect(Object.values(raw.preV2TurnSlots).reduce((a, b) => a + b, 0)).toBe(1);
+
+    const data = buildWrapped(raw, { year: 2026, allTime: false, timezone: "UTC", nowMs: Date.UTC(2026, 5, 1), handle: "t" });
+    expect(data.rhythm.months[0]).toBe(1);
+    expect(data.activity.activeDays).toBe(1);
+  });
+
+  it("lets a v2 directory's runs win over a legacy directory's turns on the same day", async () => {
+    const legacyDir = tempDir();
+    const legacy = await createLegacyDatabase(legacyDir);
+    insertLegacyThread(legacy, "t1", "p1", "2026-03-01T00:00:00.000Z");
+    for (let n = 0; n < 4; n += 1) insertLegacyMessage(legacy, `l${n}`, "t1", "user", "2026-03-02T10:00:00.000Z");
+    insertLegacyMessage(legacy, "l-solo", "t1", "user", "2026-03-05T10:00:00.000Z");
+    legacy.close();
+
+    const v2Dir = tempDir();
+    const v2 = await createV2Database(v2Dir);
+    insertProject(v2, "p1", "atlas");
+    insertThread(v2, "t1", "p1", "2026-03-01T00:00:00.000Z");
+    insertRun(v2, "r1", "t1", "2026-03-02T11:00:00.000Z");
+    insertRun(v2, "r2", "t1", "2026-03-02T12:00:00.000Z", { ordinal: 2 });
+    v2.close();
+
+    const raw = await scanDataDirs([legacyDir, v2Dir], yearWindow(2026));
+    const data = buildWrapped(raw, { year: 2026, allTime: false, timezone: "UTC", nowMs: Date.UTC(2026, 5, 1), handle: "t" });
+    expect(data.activity.runs).toBe(2);
+    // Mar 2: the two runs, not 2 + 4. Mar 5: the one legacy turn.
+    expect(data.rhythm.months[2]).toBe(3);
+    expect(data.heatmap.counts[31 + 28 + 1]).toBe(2);
   });
 });
 
@@ -541,7 +570,7 @@ describe("usage cache scanning", () => {
     expect(raw.cost.estimatedUsd).toBeCloseTo(0.0082, 8);
     expect(raw.cost.cacheSavingsUsd).toBeCloseTo(0.0018, 8);
     expect(raw.usageTokenModels["openai/gpt-6-cyber"]).toBe(150);
-    expect(Object.values(raw.activitySlots).reduce((a, b) => a + b, 0)).toBe(2);
+    expect(Object.values(raw.usageSlots).reduce((a, b) => a + b, 0)).toBe(2);
   });
 
   it("prefers provider-reported cost when finite", async () => {
@@ -650,7 +679,7 @@ describe("usage cache scanning", () => {
       reasoning: 90 + 10,
     });
     expect(raw.cost.estimatedUsd).toBeCloseTo(0.8, 8);
-    expect(Object.values(raw.activitySlots).reduce((a, b) => a + b, 0)).toBe(2);
+    expect(Object.values(raw.usageSlots).reduce((a, b) => a + b, 0)).toBe(2);
   });
 
   it("applies first-party alias precedence, Bedrock base aliases, context-tier speed fallback, modelCalls division, and cache savings with reported cost", async () => {

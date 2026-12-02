@@ -1,11 +1,11 @@
 # t3-wrapped
 
-**Your year in T3 Code, wrapped.** One command turns your local T3 Code history into a shareable card, an interactive story, and a small JSON summary.
+**Your year in T3 Code, wrapped.** One command turns your local T3 Code history and your local Git commits into a shareable card, an interactive story, and a small JSON summary.
 
 > An unofficial, community-made Year in Review tool for T3 Code users. Not affiliated with Ping Labs / T3.
 
 <p align="center">
-  <img src="docs/card-neon.png" alt="Example t3-wrapped card: agent runs, streak, best month, subagents, tokens, top models, power level and a year of activity" width="360">
+  <img src="docs/card-neon.png" alt="Example t3-wrapped card: agent runs and commits, streak, best month, subagents, tokens, top models, power level and a year of activity" width="360">
 </p>
 
 The card above is generated from built-in demo data (`npx t3-wrapped --demo`).
@@ -42,6 +42,11 @@ Requires Node.js 22.13 or newer.
 | `--all-time` | Use all available history |
 | `--tz <IANA zone>` | Timezone for dates and rhythm stats. Defaults to your system timezone |
 | `--data-dir <path>` | T3 Code data directory. Repeat it to merge several machines |
+| `--repos <path>` | Git repository or a parent directory to search for repositories. Repeat it for more paths |
+| `--git-author <text>` | Count only commits whose author name or email contains this text. Repeat it for several identities |
+| `--all-authors` | Count commits from every author |
+| `--no-git` | Turn off local Git history scanning |
+| `--no-transcripts` | Turn off provider transcript scanning in the no T3 data fallback |
 | `--handle <@name>` | Handle shown on the card. Detected from local git config when omitted |
 | `--avatar <path\|github:user>` | Image to turn into the halftone avatar |
 | `--theme <neon\|obsidian\|terminal>` | Card and story palette. Defaults to `neon` |
@@ -55,6 +60,32 @@ Requires Node.js 22.13 or newer.
 | `--json` | Print the summary JSON to stdout |
 
 You can also set `T3_DATA_DIR` instead of passing `--data-dir`.
+
+### Git history
+
+Git is on by default. The repositories behind your T3 Code projects are found automatically, and `--repos` adds more:
+
+```sh
+npx t3-wrapped --repos ~/Projects
+```
+
+A `--repos` path can be one repository or a folder of them (searched two levels deep). Only your own commits count: the author must match the `user.email` or `user.name` from your git config. If you commit under other identities, name them, or count everyone:
+
+```sh
+npx t3-wrapped --git-author you@work.example --git-author "Your Name"
+npx t3-wrapped --all-authors
+```
+
+T3 Code makes many worktrees of the same repository, so each repository is read once and every commit is counted once by its SHA, across worktrees, clones and forks. Merge commits, lockfiles, minified bundles and `dist/`, `vendor/` and `node_modules/` are left out of the line counts. A repository that takes longer than 15 seconds to read is skipped with a warning. Pass `--no-git` to leave Git out.
+
+### No T3 Code data? It still works
+
+If `~/.t3/userdata` was wiped, or T3 Code was never installed on this machine, the report is built from what is left:
+
+- **Git.** Pass `--repos ~/Projects`. Without it, the repository you run the command in is used.
+- **Provider transcripts.** Token totals and models are recovered from `~/.claude/projects` and `~/.codex/sessions` when they exist. `--no-transcripts` turns this off.
+
+The card then leads with commits, lines and languages instead of agent runs. The command only fails when all of these are empty, and it tells you what to pass.
 
 ### Merging machines
 
@@ -71,6 +102,7 @@ Usage records that appear on more than one machine are counted once.
 - **Activity:** agent runs, threads, messages, subagents spawned, code checkpoints, linked pull requests, active projects and active days.
 - **Tokens:** total, input, output, cached and reasoning tokens, cache hit rate, estimated API value and cache savings.
 - **Rhythm:** longest and current streak, best month, best weekday, peak hour with a persona, and a full-year activity heatmap.
+- **Git:** unique non-merge commits, lines added and deleted, active repositories, top languages, top repositories, and commit timing. Worktrees, clones and forks are deduplicated by commit SHA.
 - **Models and providers:** your top five models by runs and by tokens, and the provider mix.
 - **Power level:** a tier from `First Spark` to `God Mode`, with a badge for what you are strongest at.
 
@@ -79,17 +111,20 @@ Usage records that appear on more than one machine are counted once.
 t3-wrapped is built to be safe to run on a machine you care about.
 
 - **Read-only.** The database is opened read-only and only aggregate queries run against it. Nothing is copied, even for multi-gigabyte databases.
-- **Aggregates only.** It never reads message text, prompts, thread titles, file paths or pull request URLs. The only free text that leaves the database is the title of your top five projects, and `--private` removes those too.
-- **Local.** The CLI makes no network requests, with one exception you opt into: `--avatar github:<user>` downloads that public avatar.
+- **Aggregates only.** It never reads message text, prompts, thread titles, file paths or pull request URLs. The only free text that leaves the database is the title of your top five projects, and `--private` removes those too. Git output contains only totals, repository directory basenames and language names. Under `--private`, repository names become `Repo #1`, `Repo #2`, and so on.
+- **Local.** The CLI makes no network requests, with one exception you opt into: `--avatar github:<user>` downloads that public avatar. Git history, provider transcripts, the JSON, the card and the share payload are all read or created on your machine.
 - **Share links carry the data themselves.** `--share-url` packs the summary into the part of the URL after `#`, which browsers never send to a server. The website has no backend, no analytics and no trackers; a dropped `t3-wrapped.json` is read in your browser and never uploaded.
 
 One thing to know: T3 Code keeps its database in SQLite's write-ahead-log mode. Reading such a database while T3 Code is closed makes SQLite create two small companion files next to it (`statev2.sqlite-wal`, empty, and `statev2.sqlite-shm`, 32 KB). They are harmless, the database file itself is never touched, and T3 Code reuses them the next time it starts.
 
 ## How the numbers are computed
 
-- Activity comes from `statev2.sqlite` (falling back to the older `state.sqlite`). Days, months, weekdays, hours, streaks and the heatmap count agent runs in your timezone.
+- Activity comes from `statev2.sqlite` (falling back to the older `state.sqlite`). Days, months, weekdays and hours count agent runs in your timezone where runs exist. On days before v2 orchestration they fall back to user turns from the legacy and migrated message tables, and then to active quarter-hours in the usage cache. Only one of those three sources counts a day, so overlapping migrated history is not double counted.
+- The heatmap and streaks also include local Git commits. Heatmap intensity ranks agent activity, usage volume and commits against their own distributions, then keeps the strongest rank, so a day with few runs but heavy usage still lights up.
+- Git commits come from project workspace roots plus every `--repos` path. A `--repos` path can be a repository or a parent directory, which is searched two levels deep while skipping dependency and build output directories. Commit authorship defaults to your configured git identity. Use `--git-author` for other identities or `--all-authors` for shared repositories.
 - Tokens and cost come from T3 Code's usage cache (`usage-scan-cache-v*.json`) and its price table (`usage-model-rates.json`), following T3 Code's own rules: duplicate records are merged rather than double counted, reasoning tokens are part of output tokens and never added twice, and a record's reported cost is used when it has one. The usage cache covers everything T3 Code's usage scanner has seen on that machine, which can include provider CLI sessions started outside T3 Code.
 - Without a usage cache, token totals fall back to the per-turn usage stored in the database. Those are shown without any dollar figure.
+- If no T3 Code database or usage cache exists, Claude and Codex transcript logs are scanned for token totals instead, and the current directory is scanned when it is a Git repository. Pass `--repos ~/Projects` for a broader Git-only report. This fallback reads bounded JSONL files locally and never combines transcript tokens with a usage cache, which would count the same provider sessions twice.
 - "Estimated API value" is what the tokens would have cost at API list prices. It is not what you paid, especially on a subscription.
 - Message counts are read from database indexes rather than the message table, to stay fast on very large databases. Two small approximations follow: user messages are dated by their last update, and the rare system message is counted with assistant messages.
 

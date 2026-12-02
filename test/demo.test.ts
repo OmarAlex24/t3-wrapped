@@ -16,10 +16,10 @@ describe("demo generator", () => {
         runs: 17_540,
         threads: 3638,
         subagents: 5170,
-        activeDays: 288,
+        activeDays: 317,
       },
       rhythm: {
-        longestStreak: { days: 49, start: "2026-09-08", end: "2026-10-26" },
+        longestStreak: { days: 56, start: "2026-09-06", end: "2026-10-31" },
         bestMonth: { index: 9, name: "October" },
         bestWeekday: { index: 0, name: "Mon" },
         peakHour: { hour: 22, persona: "Night Owl" },
@@ -29,7 +29,15 @@ describe("demo generator", () => {
     expect(a.tokens?.total).toBe(4_200_400_000);
     expect(a.tokens?.cacheHitRate).toBeCloseTo(0.8905, 4);
     expect(a.models.top).toMatchObject({ name: "Opus 5.5" });
-    expect(a.heatmap.counts.reduce((sum, count) => sum + count, 0)).toBe(17_540);
+    expect(a.heatmap.counts.reduce((sum, count) => sum + count, 0)).toBe(18_960);
+    expect(a.git).toMatchObject({
+      commits: 1420,
+      linesAdded: 142_000,
+      linesDeleted: 38_000,
+      activeRepos: 14,
+    });
+    expect(a.git?.languages[0]).toMatchObject({ name: "TypeScript", share: 0.58 });
+    expect(a.rhythm.unit).toBe("agent");
   });
 
   it("keeps the checked-in fixture in sync and contract-valid", () => {
