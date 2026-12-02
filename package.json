@@ -24,7 +24,8 @@
     "dev:web": "vite --config web/vite.config.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "vitest run",
-    "demo": "node dist/cli.js --demo --out out"
+    "demo": "node dist/cli.js --demo --out out",
+    "gen:demo": "tsx src/metrics/generate-demo.ts"
   },
   "keywords": [
     "t3-code",

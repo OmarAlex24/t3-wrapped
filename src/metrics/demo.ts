@@ -1,0 +1,170 @@
+import { dateForYearDay, slotIndexForMs, zonedTimeToUtcMs } from "../core/time";
+import { DEMO_2026_DAY_COUNTS, DEMO_HOUR_TARGETS } from "./demo-data";
+import { addNumber, emptyRawAggregates, type RawAggregates } from "./raw";
+
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function sum(values: readonly number[]): number {
+  return values.reduce((total, value) => total + value, 0);
+}
+
+/** Largest-remainder apportionment that always preserves `total`. */
+function apportion(total: number, weights: readonly number[]): number[] {
+  const weightTotal = sum(weights);
+  const raw = weights.map((weight) => (weightTotal === 0 ? 0 : (total * weight) / weightTotal));
+  const result = raw.map(Math.floor);
+  let remaining = total - sum(result);
+  const order = raw
+    .map((value, index) => ({ fraction: value - Math.floor(value), index }))
+    .toSorted((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (let index = 0; remaining > 0; index = (index + 1) % order.length) {
+    result[order[index]!.index]! += 1;
+    remaining -= 1;
+  }
+  return result;
+}
+
+function distributeInteger(total: number, count: number, seed: number): number[] {
+  const random = mulberry32(seed);
+  const weights = Array.from({ length: count }, () => 0.25 + random());
+  return apportion(total, weights).toSorted((a, b) => b - a);
+}
+
+function minuteParts(count: number): number[] {
+  return apportion(count, [0.32, 0.26, 0.23, 0.19]);
+}
+
+function addDemoActivitySlots(raw: RawAggregates, year: number, timezone: string): void {
+  const dayCounts = [...DEMO_2026_DAY_COUNTS];
+  const random = mulberry32(year * 1_000_003 + 42);
+  const hourRemaining: number[] = [...DEMO_HOUR_TARGETS];
+  const totalRuns = sum(dayCounts);
+  if (sum(hourRemaining) !== totalRuns) {
+    const scaled = apportion(totalRuns, hourRemaining);
+    hourRemaining.splice(0, hourRemaining.length, ...scaled);
+  }
+
+  for (const [dayIndex, count] of dayCounts.entries()) {
+    if (count <= 0) continue;
+    const dayHours = Array.from({ length: 24 }, () => 0);
+    for (let event = 0; event < count; event += 1) {
+      const available = sum(hourRemaining);
+      if (available === 0) break;
+      let ticket = Math.floor(random() * available);
+      let hour = 0;
+      while (hour < 23 && ticket >= hourRemaining[hour]!) {
+        ticket -= hourRemaining[hour]!;
+        hour += 1;
+      }
+      if (hourRemaining[hour]! <= 0) continue;
+      hourRemaining[hour]! -= 1;
+      dayHours[hour]! += 1;
+    }
+
+    const date = dateForYearDay(year, dayIndex);
+    const { year: y, month, day } = {
+      year: Number(date.slice(0, 4)),
+      month: Number(date.slice(5, 7)),
+      day: Number(date.slice(8, 10)),
+    };
+    for (const [hour, hourCount] of dayHours.entries()) {
+      if (hourCount === 0) continue;
+      for (const [quarter, quarterCount] of minuteParts(hourCount).entries()) {
+        if (quarterCount === 0) continue;
+        const ms = zonedTimeToUtcMs(y, month, day, hour, quarter * 15, timezone);
+        addNumber(raw.activitySlots, String(slotIndexForMs(ms)), quarterCount);
+      }
+    }
+  }
+}
+
+function addDemoProjects(raw: RawAggregates): void {
+  const head = [
+    ["atlas-api", 5437, 982],
+    ["nebula-web", 4210, 800],
+    ["orbit-mobile", 2982, 655],
+    ["quartz-infra", 1929, 437],
+    ["pixel-docs", 1052, 291],
+  ] as const;
+  for (const [index, [title, runs, threads]] of head.entries()) {
+    raw.projects[`demo-${index + 1}`] = { title, runs, threads };
+  }
+  const runParts = distributeInteger(1930, 18, 2026);
+  const threadParts = distributeInteger(473, 18, 2027);
+  for (let index = 0; index < 18; index += 1) {
+    raw.projects[`demo-${index + 6}`] = {
+      title: `sidequest-${String(index + 1).padStart(2, "0")}`,
+      runs: runParts[index] ?? 0,
+      threads: threadParts[index] ?? 0,
+    };
+  }
+}
+
+function addDemoModelsAndProviders(raw: RawAggregates): void {
+  const models = [
+    ["claude-opus-5-5", 7191, 1_932_184_000],
+    ["claude-fable-5-2", 4210, 1_134_108_000],
+    ["gpt-6-cyber", 2631, 504_048_000],
+    ["gemini-4-neon", 1929, 378_036_000],
+    ["swe-2-1", 1052, 168_016_000],
+    ["kimi-k3", 300, 50_000_000],
+    ["claude-sonnet-5", 150, 24_000_000],
+    ["qwen3-coder", 77, 10_008_000],
+  ] as const;
+  for (const [model, runs, tokens] of models) {
+    raw.modelRuns[model] = runs;
+    raw.usageTokenModels[model] = tokens;
+  }
+
+  const providers = [
+    ["claudeAgent", 11_401],
+    ["codex", 2631],
+    ["antigravity", 1929],
+    ["acpRegistry_devin", 1052],
+    ["opencode", 526],
+  ] as const;
+  for (const [provider, runs] of providers) raw.providerRuns[provider] = runs;
+}
+
+/**
+ * Deterministic showcase aggregates. The 2026 shape intentionally tracks the public fixture's
+ * headline numbers; other years reuse the same activity shape but remain deterministic.
+ */
+export function buildDemoRaw(year: number, timezone = "America/Los_Angeles"): RawAggregates {
+  const raw = emptyRawAggregates();
+  raw.machines = 0;
+  raw.demo = true;
+  raw.stateDb = "v2";
+  raw.hasUsageCache = true;
+  raw.counters = {
+    runs: 17_540,
+    threads: 3638,
+    userMessages: 41_870,
+    assistantMessages: 85_240,
+    subagents: 5170,
+    checkpoints: 20_079,
+    pullRequests: 412,
+  };
+  raw.usageTokens = {
+    input: 4_166_300_000,
+    output: 34_100_000,
+    uncachedInput: 106_400_000,
+    cached: 3_710_200_000,
+    cacheCreation: 349_700_000,
+    reasoning: 9_300_000,
+  };
+  raw.cost = { estimatedUsd: 5412.37, cacheSavingsUsd: 14_236.81, priced: true };
+  addDemoProjects(raw);
+  addDemoModelsAndProviders(raw);
+  addDemoActivitySlots(raw, year, timezone);
+  return raw;
+}

@@ -1,0 +1,196 @@
+import { describe, expect, it } from "vitest";
+
+import { displayModelName, normalizeModelId, normalizeProvider } from "../src/core/names";
+import { computePower, powerTier } from "../src/core/power";
+import { buildWrapped, computeHeatmapLevels } from "../src/metrics/build";
+import { emptyRawAggregates, mergeRaw, type RawAggregates } from "../src/metrics/raw";
+import { slotForLocal } from "./helpers/sqlite";
+
+function rawWithActivity(
+  points: readonly { year: number; month: number; day: number; hour?: number; count?: number }[],
+  timezone = "UTC",
+): RawAggregates {
+  const raw = emptyRawAggregates();
+  raw.machines = 1;
+  raw.stateDb = "v2";
+  for (const point of points) {
+    const count = point.count ?? 1;
+    const slot = slotForLocal(point.year, point.month, point.day, point.hour ?? 12, 0, timezone);
+    raw.activitySlots[slot] = (raw.activitySlots[slot] ?? 0) + count;
+    raw.counters.runs += count;
+  }
+  return raw;
+}
+
+function build(raw: RawAggregates, options: Partial<Parameters<typeof buildWrapped>[1]> = {}) {
+  return buildWrapped(raw, {
+    year: options.year ?? 2026,
+    allTime: options.allTime ?? false,
+    timezone: options.timezone ?? "UTC",
+    nowMs: options.nowMs ?? Date.UTC(2026, 11, 2, 12),
+    handle: options.handle ?? "tester",
+    ...options,
+  });
+}
+
+describe("rhythm and heatmap metrics", () => {
+  it.each([2024, 2028])("builds a 366-day heatmap for leap year %i", (year) => {
+    const raw = rawWithActivity([
+      { year, month: 2, day: 29, count: 3 },
+      { year, month: 12, day: 31, count: 2 },
+    ]);
+    const data = build(raw, { year, nowMs: Date.UTC(year, 11, 31, 12) });
+    expect(data.heatmap.counts).toHaveLength(366);
+    expect(data.heatmap.levels).toHaveLength(366);
+    expect(data.heatmap.counts[59]).toBe(3);
+    expect(data.heatmap.counts[365]).toBe(2);
+  });
+
+  it("uses quantile-based levels only among active days", () => {
+    expect(computeHeatmapLevels([0, 1, 2, 3, 4])).toEqual([0, 1, 2, 3, 4]);
+    expect(computeHeatmapLevels([0, 0, 0])).toEqual([0, 0, 0]);
+    expect(computeHeatmapLevels([10, 10, 10])).toEqual([1, 1, 1]);
+  });
+
+  it("computes longest and current streaks, allowing today to be empty", () => {
+    const raw = rawWithActivity([
+      { year: 2026, month: 11, day: 29 },
+      { year: 2026, month: 11, day: 30 },
+      { year: 2026, month: 12, day: 1 },
+    ]);
+    const data = build(raw);
+    expect(data.rhythm.longestStreak).toEqual({ days: 3, start: "2026-11-29", end: "2026-12-01" });
+    expect(data.rhythm.currentStreak).toBe(3);
+  });
+
+  it("extends the current streak when today is active and returns zero after a real gap", () => {
+    const throughToday = rawWithActivity([
+      { year: 2026, month: 11, day: 30 },
+      { year: 2026, month: 12, day: 1 },
+      { year: 2026, month: 12, day: 2 },
+    ]);
+    expect(build(throughToday).rhythm.currentStreak).toBe(3);
+
+    const gap = rawWithActivity([{ year: 2026, month: 11, day: 28 }]);
+    expect(build(gap).rhythm.currentStreak).toBe(0);
+  });
+
+  it("sums all-time months by calendar month and uses a trailing 365-day heatmap", () => {
+    const raw = rawWithActivity([
+      { year: 2024, month: 1, day: 5, count: 2 },
+      { year: 2025, month: 1, day: 7, count: 3 },
+      { year: 2025, month: 7, day: 8, count: 4 },
+    ]);
+    const data = build(raw, {
+      allTime: true,
+      nowMs: Date.UTC(2026, 11, 2, 12),
+    });
+    expect(data.period).toMatchObject({ allTime: true, year: 2025, label: "All Time", start: "2024-01-05", end: "2026-12-02" });
+    expect(data.heatmap.counts).toHaveLength(365);
+    expect(data.heatmap.start).toBe("2025-12-03");
+    expect(data.rhythm.months[0]).toBe(5);
+    expect(data.rhythm.months[6]).toBe(4);
+    expect(data.activity.activeDays).toBe(3);
+  });
+
+  it("finds best month, weekday, busiest day and a peak-hour persona", () => {
+    const raw = rawWithActivity([
+      { year: 2026, month: 10, day: 5, hour: 22, count: 4 }, // Monday
+      { year: 2026, month: 10, day: 6, hour: 10, count: 2 },
+    ]);
+    const data = build(raw);
+    expect(data.rhythm.bestMonth).toMatchObject({ index: 9, name: "October", count: 6 });
+    expect(data.rhythm.bestWeekday).toMatchObject({ index: 0, name: "Mon", count: 4 });
+    expect(data.rhythm.busiestDay).toEqual({ date: "2026-10-05", count: 4 });
+    expect(data.rhythm.peakHour).toMatchObject({ hour: 22, label: "10 PM", persona: "Night Owl" });
+  });
+});
+
+describe("names, grouping and power", () => {
+  it("normalizes model ids and display names", () => {
+    const examples = [
+      ["claude-opus-5-5", "claude-opus-5-5", "Opus 5.5"],
+      ["claude-fable-5-2-medium", "claude-fable-5-2", "Fable 5.2"],
+      ["gemini-4-neon", "gemini-4-neon", "Gemini 4 Neon"],
+      ["swe-2-1-medium", "swe-2-1", "SWE-2.1"],
+      ["openai/gpt-6-cyber", "gpt-6-cyber", "GPT-6 Cyber"],
+      ["runinfra/deepseek-v4-1-flash-1017", "deepseek-v4-1-flash", "DeepSeek V4.1 Flash"],
+    ] as const;
+    for (const [input, id, name] of examples) {
+      expect(normalizeModelId(input)).toBe(id);
+      expect(displayModelName(input)).toBe(name);
+    }
+    expect(displayModelName("custom_research-model")).toBe("Custom Research Model");
+  });
+
+  it("normalizes provider display names", () => {
+    expect(normalizeProvider("claudeAgent")).toEqual({ id: "claude", name: "Claude" });
+    expect(normalizeProvider("acpRegistry_devin")).toEqual({ id: "devin", name: "Devin" });
+    expect(normalizeProvider("muse")).toEqual({ id: "muse", name: "Muse Code" });
+    expect(normalizeProvider("fx")).toEqual({ id: "fx", name: "fx" });
+  });
+
+  it("groups model aliases independently for run and token shares", () => {
+    const raw = rawWithActivity([{ year: 2026, month: 1, day: 1 }]);
+    raw.modelRuns = { "openai/gpt-6-cyber": 3, "gpt-6-cyber-high": 2, "claude-opus-5-5": 1 };
+    raw.usageTokenModels = { "gpt-6-cyber": 900, "claude-opus-5-5": 100 };
+    const data = build(raw);
+    expect(data.models.top).toMatchObject({ id: "gpt-6-cyber", name: "GPT-6 Cyber", runs: 5, share: 0.8333 });
+    expect(data.models.byRuns[0]).toMatchObject({ tokens: 900 });
+    expect(data.models.byTokens[0]).toMatchObject({ id: "gpt-6-cyber", share: 0.9 });
+  });
+
+  it("redacts project names only after ranking them", () => {
+    const raw = rawWithActivity([{ year: 2026, month: 1, day: 1 }]);
+    raw.projects = {
+      a: { title: "secret-low", runs: 1, threads: 1 },
+      b: { title: "secret-high", runs: 5, threads: 2 },
+    };
+    const data = build(raw, { projectsRedacted: true });
+    expect(data.projects).toEqual([
+      { name: "Project 1", runs: 5, threads: 2 },
+      { name: "Project 2", runs: 1, threads: 1 },
+    ]);
+    expect(data.privacy.projectsRedacted).toBe(true);
+    expect(JSON.stringify(data)).not.toContain("secret-high");
+  });
+
+  it("hides cost completely under the cost-hidden option", () => {
+    const raw = rawWithActivity([{ year: 2026, month: 1, day: 1 }]);
+    raw.hasUsageCache = true;
+    raw.usageTokens = { input: 100, output: 20, uncachedInput: 80, cached: 20, cacheCreation: 0, reasoning: 5 };
+    raw.cost = { estimatedUsd: 12.5, cacheSavingsUsd: 3, priced: true };
+    const data = build(raw, { costHidden: true });
+    expect(data.cost).toBeNull();
+    expect(data.privacy.costHidden).toBe(true);
+    expect(JSON.stringify(data)).not.toContain("estimatedUsd");
+    expect(JSON.stringify(data)).not.toContain("cacheSavingsUsd");
+  });
+
+  it("computes power tiers and a strongest-signal badge", () => {
+    expect(powerTier(0)).toBe("First Spark");
+    expect(powerTier(35)).toBe("Flow State");
+    expect(powerTier(80)).toBe("Swarm Commander");
+    expect(powerTier(95)).toBe("God Mode");
+    const low = computePower({ runs: 0, activeDays: 0, longestStreakDays: 0, subagents: 0, tokens: null });
+    expect(low).toMatchObject({ tier: "First Spark", score: 0 });
+    const swarm = computePower({ runs: 100, activeDays: 20, longestStreakDays: 3, subagents: 5000, tokens: 1000 });
+    expect(swarm.badge).toBe("Swarm Master");
+    expect(swarm.score).toBeGreaterThan(0);
+  });
+});
+
+describe("raw merging", () => {
+  it("merges directories without project id collisions", () => {
+    const a = rawWithActivity([{ year: 2026, month: 1, day: 1 }]);
+    const b = rawWithActivity([{ year: 2026, month: 1, day: 2, count: 2 }]);
+    a.projects.same = { title: "atlas", runs: 1, threads: 1 };
+    b.projects.same = { title: "atlas", runs: 2, threads: 1 };
+    const merged = mergeRaw([a, b]);
+    expect(merged.counters.runs).toBe(3);
+    expect(Object.keys(merged.projects)).toEqual(["0:same", "1:same"]);
+    const data = build(merged);
+    expect(data.projects[0]).toMatchObject({ name: "atlas", runs: 3, threads: 2 });
+    expect(data.activity.activeProjects).toBe(1);
+  });
+});

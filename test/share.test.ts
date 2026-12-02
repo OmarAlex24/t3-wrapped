@@ -1,0 +1,154 @@
+import { readFileSync } from "node:fs";
+import { deflateSync } from "fflate";
+import { describe, expect, it } from "vitest";
+
+import type { WrappedData } from "../src/contract";
+import {
+  buildShareUrl,
+  decodeShare,
+  encodeShare,
+  validateWrappedData,
+  WrappedDataError,
+} from "../src/core/share";
+import { buildWrapped } from "../src/metrics/build";
+import { emptyRawAggregates } from "../src/metrics/raw";
+import { slotForLocal } from "./helpers/sqlite";
+
+function fixture(): WrappedData {
+  return JSON.parse(readFileSync("fixtures/demo-2026.json", "utf8")) as WrappedData;
+}
+
+function compressedJsonPayload(value: unknown): string {
+  return Buffer.from(deflateSync(new TextEncoder().encode(JSON.stringify(value)))).toString("base64url");
+}
+
+function expectWrappedError(fn: () => unknown, pattern?: RegExp | string): void {
+  try {
+    fn();
+  } catch (error) {
+    expect(error).toBeInstanceOf(WrappedDataError);
+    if (pattern !== undefined) expect((error as Error).message).toMatch(pattern instanceof RegExp ? pattern : new RegExp(pattern));
+    return;
+  }
+  throw new Error("expected WrappedDataError");
+}
+
+describe("validateWrappedData", () => {
+  it("accepts the contract-valid demo fixture", () => {
+    expect(() => validateWrappedData(fixture())).not.toThrow();
+  });
+
+  it("rejects the wrong schema version", () => {
+    const data = fixture() as unknown as Record<string, unknown>;
+    data.schemaVersion = 2;
+    expectWrappedError(() => validateWrappedData(data), /schema version/i);
+  });
+
+  it("rejects invalid array lengths and heatmap levels", () => {
+    const data = fixture();
+    data.rhythm.months = data.rhythm.months.slice(0, 11);
+    expectWrappedError(() => validateWrappedData(data), /exactly 12/);
+
+    const badLevels = fixture();
+    badLevels.heatmap.levels[0] = 5;
+    expectWrappedError(() => validateWrappedData(badLevels), /at most 4/);
+
+    const mismatched = fixture();
+    mismatched.heatmap.levels = mismatched.heatmap.levels.slice(1);
+    expectWrappedError(() => validateWrappedData(mismatched), /equal length/);
+  });
+
+  it("rejects invalid avatar data", () => {
+    const data = fixture();
+    data.profile.avatar = { size: 2, data: "0124" };
+    expectWrappedError(() => validateWrappedData(data), /digits 0\.\.3/);
+    data.profile.avatar = { size: 2, data: "012" };
+    expectWrappedError(() => validateWrappedData(data), /size\*size/);
+    data.profile.avatar = { size: 65, data: "0".repeat(65 * 65) };
+    expectWrappedError(() => validateWrappedData(data), /at most 64/);
+  });
+
+  it("rejects overlong lists and strings", () => {
+    const projects = fixture();
+    projects.projects = Array.from({ length: 6 }, (_, index) => ({ name: `p${index}`, runs: 1, threads: 1 }));
+    expectWrappedError(() => validateWrappedData(projects), /more than 5/);
+
+    const providers = fixture();
+    providers.providers = Array.from({ length: 13 }, (_, index) => ({ id: `p${index}`, name: `P${index}`, runs: 1, share: 0 }));
+    expectWrappedError(() => validateWrappedData(providers), /more than 12/);
+
+    const handle = fixture();
+    handle.profile.handle = "x".repeat(40);
+    expectWrappedError(() => validateWrappedData(handle), /39/);
+
+    const tagline = fixture();
+    tagline.power.tagline = "x".repeat(161);
+    expectWrappedError(() => validateWrappedData(tagline), /160/);
+  });
+
+  it("rejects negative, non-finite and inconsistent cost data", () => {
+    const negative = fixture();
+    negative.activity.runs = -1;
+    expectWrappedError(() => validateWrappedData(negative), /at least 0/);
+
+    const hidden = fixture();
+    hidden.privacy.costHidden = true;
+    expectWrappedError(() => validateWrappedData(hidden), /cost must be null/);
+  });
+});
+
+describe("share codec", () => {
+  it("round trips the whole WrappedData losslessly and stays compact", () => {
+    const data = fixture();
+    const payload = encodeShare(data);
+    expect(payload.length).toBeLessThan(3000);
+    expect(decodeShare(payload)).toEqual(data);
+    expect(decodeShare(`https://t3-wrapped.com/#data=${payload}`)).toEqual(data);
+    expect(decodeShare(`#data=${payload}`)).toEqual(data);
+    expect(buildShareUrl(data)).toBe(`https://t3-wrapped.com/#data=${payload}`);
+  });
+
+  it("round trips a compact avatar exactly", () => {
+    const data = fixture();
+    data.profile.avatar = { size: 2, data: "0123" };
+    expect(decodeShare(encodeShare(data))).toEqual(data);
+  });
+
+  it("rejects corrupt payloads", () => {
+    expectWrappedError(() => decodeShare("not-valid!"), /base64url|corrupt/);
+    expectWrappedError(() => decodeShare(Buffer.from("not deflate").toString("base64url")), /corrupt|decompress/);
+  });
+
+  it("rejects wrong-version payloads", () => {
+    expectWrappedError(() => decodeShare(compressedJsonPayload({ v: 2 })), /version/i);
+  });
+
+  it("rejects oversized payloads and bounded-expansion bombs", () => {
+    expectWrappedError(() => decodeShare("A".repeat(128 * 1024 + 1)), /too large/);
+    const bomb = compressedJsonPayload({ v: 1, padding: "x".repeat(500_000) });
+    expectWrappedError(() => decodeShare(bomb));
+  });
+
+  it("keeps cost out of the JSON and share payload when cost is hidden", () => {
+    const raw = emptyRawAggregates();
+    raw.machines = 1;
+    raw.stateDb = "v2";
+    raw.hasUsageCache = true;
+    raw.counters.runs = 1;
+    raw.activitySlots[slotForLocal(2026, 1, 1, 12, 0, "UTC")] = 1;
+    raw.usageTokens = { input: 100, output: 20, uncachedInput: 80, cached: 20, cacheCreation: 0, reasoning: 0 };
+    raw.cost = { estimatedUsd: 10, cacheSavingsUsd: 4, priced: true };
+    const data = buildWrapped(raw, {
+      year: 2026,
+      allTime: false,
+      timezone: "UTC",
+      nowMs: Date.UTC(2026, 11, 2),
+      handle: "tester",
+      costHidden: true,
+    });
+    expect(data.cost).toBeNull();
+    const payload = encodeShare(data);
+    expect(JSON.stringify(data)).not.toMatch(/estimatedUsd|cacheSavingsUsd/);
+    expect(decodeShare(payload).cost).toBeNull();
+  });
+});

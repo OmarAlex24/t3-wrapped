@@ -1,0 +1,197 @@
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+
+import { slotIndexForMs, zonedTimeToUtcMs } from "../../src/core/time";
+
+export function tempDir(prefix = "t3w-test-"): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+export function schemaSql(): string {
+  return readFileSync(new URL("../fixtures/statev2-schema.sql", import.meta.url), "utf8");
+}
+
+export async function createV2Database(dir: string): Promise<DatabaseSync> {
+  mkdirSync(dir, { recursive: true });
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(dir, "statev2.sqlite"));
+  db.exec(schemaSql());
+  return db;
+}
+
+export async function createLegacyDatabase(dir: string): Promise<DatabaseSync> {
+  mkdirSync(dir, { recursive: true });
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(dir, "state.sqlite"));
+  db.exec(schemaSql());
+  return db;
+}
+
+export function insertProject(
+  db: DatabaseSync,
+  projectId: string,
+  title: string,
+  createdAt = "2026-01-01T00:00:00.000Z",
+): void {
+  db.prepare(
+    `INSERT INTO projection_projects
+     (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+     VALUES (?, ?, ?, '{}', ?, ?)`,
+  ).run(projectId, title, `/private/${projectId}`, createdAt, createdAt);
+}
+
+export function insertThread(
+  db: DatabaseSync,
+  threadId: string,
+  projectId: string,
+  createdAt: string,
+): void {
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_threads
+     (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json, provider_instance_id)
+     VALUES (?, ?, ?, 'claudeAgent', 'full-access', 'default', ?, ?, '{}', 'claudeAgent')`,
+  ).run(threadId, projectId, `secret thread title ${threadId}`, createdAt, createdAt);
+}
+
+export function insertRun(
+  db: DatabaseSync,
+  runId: string,
+  threadId: string,
+  requestedAt: string,
+  options: { provider?: string; instance?: string; model?: string; ordinal?: number } = {},
+): void {
+  const payload = JSON.stringify({ modelSelection: { model: options.model ?? "claude-opus-5-5" } });
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_runs
+     (run_id, thread_id, ordinal, provider, status, requested_at, payload_json, provider_instance_id)
+     VALUES (?, ?, ?, ?, 'completed', ?, ?, ?)`,
+  ).run(
+    runId,
+    threadId,
+    options.ordinal ?? 1,
+    options.provider ?? "claudeAgent",
+    requestedAt,
+    payload,
+    options.instance ?? options.provider ?? "claudeAgent",
+  );
+}
+
+export function insertMessage(
+  db: DatabaseSync,
+  messageId: string,
+  threadId: string,
+  role: "user" | "assistant",
+  createdAt: string,
+): void {
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_messages
+     (message_id, thread_id, role, streaming, created_at, updated_at, payload_json, search_text)
+     VALUES (?, ?, ?, 0, ?, ?, ?, ?)`,
+  ).run(messageId, threadId, role, createdAt, createdAt, '{"text":"secret"}', "secret message text");
+}
+
+
+export function insertSubagent(db: DatabaseSync, subagentId: string, threadId: string, startedAt: string): void {
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_subagents
+     (subagent_id, thread_id, parent_node_id, provider, origin, status, started_at, updated_at, payload_json)
+     VALUES (?, ?, 'node', 'claudeAgent', 'provider_native', 'completed', ?, ?, '{}')`,
+  ).run(subagentId, threadId, startedAt, startedAt);
+}
+
+export function insertCheckpoint(db: DatabaseSync, checkpointId: string, threadId: string, capturedAt: string): void {
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_checkpoints
+     (checkpoint_id, thread_id, scope_id, node_id, ordinal_within_scope, status, captured_at, payload_json)
+     VALUES (?, ?, 'scope', 'node', 1, 'captured', ?, '{}')`,
+  ).run(checkpointId, threadId, capturedAt);
+}
+
+export function insertPullRequest(
+  db: DatabaseSync,
+  threadId: string,
+  number: number,
+  linkedAt: string,
+  repository = "secret/repo",
+): void {
+  db.prepare(
+    `INSERT INTO projection_thread_pull_requests
+     (thread_id, host, repository, number, url, source, linked_at)
+     VALUES (?, 'github.com', ?, ?, ?, 'manual', ?)`,
+  ).run(threadId, repository, number, `https://example.invalid/${repository}/${number}`, linkedAt);
+}
+
+export function insertProviderTurn(
+  db: DatabaseSync,
+  turnId: string,
+  threadId: string,
+  startedAt: string,
+  tokenUsage: Record<string, number>,
+): void {
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_provider_turns
+     (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, started_at, payload_json)
+     VALUES (?, ?, ?, 'node', 1, 'completed', ?, ?)`,
+  ).run(turnId, threadId, `provider-${threadId}`, startedAt, JSON.stringify({ tokenUsage }));
+}
+
+export function insertLegacyThread(
+  db: DatabaseSync,
+  threadId: string,
+  projectId: string,
+  createdAt: string,
+): void {
+  db.prepare(
+    `INSERT INTO projection_threads (thread_id, project_id, title, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(threadId, projectId, `secret legacy title ${threadId}`, createdAt, createdAt);
+}
+
+export function insertLegacyMessage(
+  db: DatabaseSync,
+  messageId: string,
+  threadId: string,
+  role: "user" | "assistant",
+  createdAt: string,
+): void {
+  db.prepare(
+    `INSERT INTO projection_thread_messages
+     (message_id, thread_id, role, text, is_streaming, created_at, updated_at)
+     VALUES (?, ?, ?, 'secret text', 0, ?, ?)`,
+  ).run(messageId, threadId, role, createdAt, createdAt);
+}
+
+export function slotForLocal(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timezone: string,
+): string {
+  return String(slotIndexForMs(zonedTimeToUtcMs(year, month, day, hour, minute, timezone)));
+}
+
+export function writeUsageCache(
+  dir: string,
+  files: Record<string, { p: string; r: unknown[]; t?: unknown[] }>,
+  options: { version?: number; models?: string[]; sessions?: string[]; name?: string } = {},
+): void {
+  mkdirSync(dir, { recursive: true });
+  const cache = {
+    version: options.version ?? 18,
+    models: options.models ?? ["claude-opus-5-5"],
+    sessions: options.sessions ?? ["session"],
+    files: Object.fromEntries(
+      Object.entries(files).map(([name, file]) => [name, { s: 1, m: 1, t: [], ...file }]),
+    ),
+  };
+  writeFileSync(join(dir, options.name ?? "usage-scan-cache-v18.json"), JSON.stringify(cache));
+}
+
+export function writeRates(dir: string, document: Record<string, unknown>): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "usage-model-rates.json"), JSON.stringify({ fetchedAtMs: 0, document }));
+}

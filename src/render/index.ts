@@ -1,21 +1,26 @@
 /**
  * Isomorphic card renderer: builds the bento card as an SVG string in Node and in the browser.
- *
- * STUB: signatures are fixed by the coordinator; the design owner implements the bodies.
  */
 import type { AvatarBitmap, CardOptions, WrappedData } from "../contract";
+import { ditherAvatar as dither, identiconAvatar as identicon } from "./avatar";
+import { renderCardSvg } from "./card";
 
 /** Builds the full card as a standalone SVG document string at the format's pixel size. */
-export function buildCardSvg(_data: WrappedData, _options?: Partial<CardOptions>): string {
-  throw new Error("not implemented");
+export function buildCardSvg(data: WrappedData, options?: Partial<CardOptions>): string {
+  return renderCardSvg(data, options);
 }
 
 /** Deterministic pixel avatar for a handle, used when `profile.avatar` is null. */
-export function identiconAvatar(_handle: string): AvatarBitmap {
-  throw new Error("not implemented");
+export function identiconAvatar(handle: string): AvatarBitmap {
+  return identicon(handle);
 }
 
 /** Dithers RGBA pixels (row-major, 4 bytes per pixel) into the four-tone halftone grid. */
-export function ditherAvatar(_rgba: Uint8Array | Uint8ClampedArray, _width: number, _height: number): AvatarBitmap {
-  throw new Error("not implemented");
+export function ditherAvatar(rgba: Uint8Array | Uint8ClampedArray, width: number, height: number): AvatarBitmap {
+  return dither(rgba, width, height);
 }
+
+export { avatarDotPaths, resolveAvatar } from "./avatar";
+export { heatmapCells, markSvg, renderCardSvg, type CardSvgExtras } from "./card";
+export { buildCardModel, costVisible, type CardModel } from "./model";
+export { THEMES, getTheme, type Theme } from "./themes";
