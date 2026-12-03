@@ -2,6 +2,7 @@ import { CARD_SIZES, DEFAULT_CARD_OPTIONS, type CardOptions, type WrappedData } 
 import { avatarDotsSvg, resolveAvatar } from "./avatar";
 import { METRICS_SEPARATOR, buildCardModel, type StatTile } from "./model";
 import { signatureSquare, signatureStory } from "./signature";
+import { markFlatBody } from "./mark";
 import { CAP, SITE_HOST, fitted, heatmapCells, markSvg, r, text, type Box, type Ctx, type TextSpec } from "./svg";
 import { getTheme, type TileStyle } from "./themes";
 import { fitSegments, fitText } from "./text";
@@ -477,7 +478,7 @@ function footer(ctx: Ctx, box: Box): string {
   const { s, theme, model } = ctx;
   const icon = 44 * s;
   const cy = box.y + box.h / 2;
-  const out = [markSvg(box.x, cy - icon / 2, icon, { tile: theme.text, glyph: theme.bg })];
+  const out = [markSvg(box.x, cy - icon / 2, icon, markFlatBody({ tile: theme.text, glyph: theme.bg }))];
   out.push(
     text(SITE_HOST, {
       x: box.x + icon + 16 * s,

@@ -2,6 +2,7 @@ import { MONTH_SHORT } from "../core/format";
 import { safeAvatarImageUri } from "../core/avatar-image";
 import { avatarDotPaths, resolveAvatar } from "./avatar";
 import { num, type SpecCell } from "./model";
+import { markFlatBody } from "./mark";
 import { CAP, SITE_HOST, fitted, heatmapCells, markSvg, r, text, type Box, type Ctx } from "./svg";
 import { PAPER as P } from "./themes";
 import { fitSegments, fitText, measureText } from "./text";
@@ -458,7 +459,7 @@ function footer(ctx: Ctx, box: Box): string {
   const cy = box.y + box.h / 2;
   return [
     rule(box.x, box.y, box.w),
-    markSvg(box.x, cy - icon / 2 + 1, icon, { tile: P.ink, glyph: P.paper }),
+    markSvg(box.x, cy - icon / 2 + 1, icon, markFlatBody({ tile: P.ink, glyph: P.paper })),
     text(SITE_HOST, { x: box.x + icon + 14 * s, y: centred(cy + 1, 17 * s), font: "mono800", size: 17 * s, fill: P.ink }),
     text(`LOCAL-FIRST${SEP}WRAPPED ${model.yearLabel}`, { x: box.x + box.w, y: centred(cy + 1, 14 * s), font: "mono800", size: 14 * s, fill: P.graphite, anchor: "end", tracking: TRACK }),
   ].join("");

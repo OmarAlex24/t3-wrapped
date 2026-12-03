@@ -1,5 +1,5 @@
 import { SITE_URL, type WrappedData } from "../contract";
-import { markBody } from "./mark";
+import { markFlatBody } from "./mark";
 import { num, type CardModel } from "./model";
 import type { Theme } from "./themes";
 import { FONT_FACES, escapeXml, fitText, type FontKey } from "./text";
@@ -81,9 +81,10 @@ export function fitted(
   return { svg: text(fit.text, { ...spec, y, size: fit.size }), size: fit.size, width: fit.width };
 }
 
-export function markSvg(x: number, y: number, size: number, duo?: { tile: string; glyph: string }): string {
-  const k = size / 48;
-  return `<g transform="translate(${r(x)} ${r(y)}) scale(${r(k * 1000) / 1000})">${markBody(duo)}</g>`;
+/** Places 128-unit mark markup; the flat full-colour mark by default. */
+export function markSvg(x: number, y: number, size: number, body = markFlatBody()): string {
+  const k = size / 128;
+  return `<g transform="translate(${r(x)} ${r(y)}) scale(${r(k * 10000) / 10000})">${body}</g>`;
 }
 
 interface HeatCell {

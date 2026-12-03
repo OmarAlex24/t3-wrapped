@@ -1,39 +1,71 @@
 /**
- * The t3-wrapped mark, 48 units square: a TW monogram on a black squircle, gift-wrapped with a
- * ribbon and bow. The letterforms are drawn here so it never borrows T3 Code's own icon or glyphs.
- * No imports, so the site's nav can draw it without pulling in the card renderer.
+ * The t3-wrapped mark, 128 units square: a chrome TW on a black squircle whose top-right corner
+ * peels back like an unwrapped foil, showing signal orange underneath. The letterforms are drawn
+ * here so it never borrows T3 Code's own icon or glyphs. No imports, so the site's nav can draw it
+ * without pulling in the card renderer.
  */
 const MARK = {
-  // Continuous-corner squircle, corner radius 10.8.
-  tile: "M16.51 0L31.49 0C36.24 0 38.62 0 40.76 0.71L41.18 0.81C43.97 1.83 46.17 4.03 47.19 6.82L47.29 7.24C48 9.38 48 11.76 48 16.51L48 31.49C48 36.24 48 38.62 47.29 40.76L47.19 41.18C46.17 43.97 43.97 46.17 41.18 47.19L40.76 47.29C38.62 48 36.24 48 31.49 48L16.51 48C11.76 48 9.38 48 7.24 47.29L6.82 47.19C4.03 46.17 1.83 43.97 0.81 41.18L0.71 40.76C0 38.62 0 36.24 0 31.49L0 16.51C0 11.76 0 9.38 0.71 7.24L0.81 6.82C1.83 4.03 4.03 1.83 6.82 0.81L7.24 0.71C9.38 0 11.76 0 16.51 0Z",
-  // Filled even-odd with the tile, an inset copy leaves a hairline that is thickest along the top edge.
-  inset: "M16.22 1.1L31.78 1.1C36.29 1.1 38.55 1.1 40.58 1.77L40.98 1.87C43.63 2.83 45.72 4.92 46.68 7.57L46.78 7.97C47.45 10 47.45 12.26 47.45 16.77L47.45 31.98C47.45 36.49 47.45 38.75 46.78 40.78L46.68 41.18C45.72 43.83 43.63 45.92 40.98 46.88L40.58 46.98C38.55 47.65 36.29 47.65 31.78 47.65L16.22 47.65C11.71 47.65 9.45 47.65 7.42 46.98L7.02 46.88C4.37 45.92 2.28 43.83 1.32 41.18L1.22 40.78C0.55 38.75 0.55 36.49 0.55 31.98L0.55 16.77C0.55 12.26 0.55 10 1.22 7.97L1.32 7.57C2.28 4.92 4.37 2.83 7.02 1.87L7.42 1.77C9.45 1.1 11.71 1.1 16.22 1.1Z",
-  // Edges sit on a 1.5-unit grid, so the 32px favicon renders them on whole pixels.
-  monogram: "M4.5 16.5H19.5V22.5H15.3V37.5H8.7V22.5H4.5ZM21 16.5L27 16.5L28.33 26.3L29.25 24L35.25 24L36.17 26.3L37.5 16.5L43.5 16.5L40.65 37.5L34.65 37.5L32.25 31.5L29.85 37.5L23.85 37.5Z",
-  // The band runs edge to edge, trimmed to the tile's corner curves.
-  band: "M46.41 5.16L46.76 5.8L47.06 6.47L47.19 6.82L47.29 7.24L47.38 7.5L47.53 8.05L47.88 10.5L0.12 10.5L0.35 8.62L0.47 8.05L0.62 7.5L0.71 7.24L0.81 6.82L0.94 6.47L1.24 5.8L1.59 5.16L1.78 4.85L2.02 4.5L45.98 4.5L46.22 4.85Z",
-  bow: "M22.8 6L17.8 2.4Q16.4 2 16.4 3.6V11.4Q16.4 13 17.8 12.6L22.8 9ZM25.2 6L30.2 2.4Q31.6 2 31.6 3.6V11.4Q31.6 13 30.2 12.6L25.2 9Z",
-  knot: "M22.8 4.6H25.2Q26.1 4.6 26.1 5.5V9.5Q26.1 10.4 25.2 10.4H22.8Q21.9 10.4 21.9 9.5V5.5Q21.9 4.6 22.8 4.6Z",
+  squircle:
+    "M64 4C89.2 4 105.66 3.38 115.14 12.86C124.62 22.34 124 38.8 124 64C124 89.2 124.62 105.66 115.14 115.14C105.66 124.62 89.2 124 64 124C38.8 124 22.34 124.62 12.86 115.14C3.38 105.66 4 89.2 4 64C4 38.8 3.38 22.34 12.86 12.86C22.34 3.38 38.8 4 64 4Z",
+  monogram:
+    "M12.5 36.5H58.42V46.97H41.84V92.5H29.08V46.97H12.5ZM61.42 36.5L74.95 36.5L80.09 55.7L86.54 36.5L90.38 36.5L96.83 55.7L101.97 36.5L115.5 36.5L100.51 92.5L96.68 92.5L88.46 68.04L80.24 92.5L76.41 92.5Z",
+  // The peel folds along x - y = 94. The flat paths are the squircle split on that line, so the
+  // flat mark needs no clip paths: the tile minus the corner, the corner, and its mirror image.
+  cut: "M92 -2H130V36Z",
+  flatTile:
+    "M64 4C78.68 4 90.39 3.79 99.49 5.49L122.51 28.51C124.21 37.61 124 49.32 124 64C124 89.2 124.62 105.66 115.14 115.14C105.66 124.62 89.2 124 64 124C38.8 124 22.34 124.62 12.86 115.14C3.38 105.66 4 89.2 4 64C4 38.8 3.38 22.34 12.86 12.86C22.34 3.38 38.8 4 64 4Z",
+  flatUnder: "M99.49 5.49C106.01 6.7 111.18 8.9 115.14 12.86C119.1 16.82 121.3 21.99 122.51 28.51Z",
+  flatFlap: "M99.49 5.49C100.7 12.01 102.9 17.18 106.86 21.14C110.82 25.1 115.99 27.3 122.51 28.51Z",
 };
-// The sheen is 17% white over the tile, flattened: the paper card bans opacity.
-export const MARK_COLORS = { tile: "#08080B", sheen: "#323234", glyph: "#F4F4F5", ribbon: "#FF4D00" } as const;
+
+/** Solid colours for the flat mark: the paper card bans opacity, gradients and filters. */
+export const MARK_COLORS = { tile: "#000000", glyph: "#E4E6EA", under: "#FF4D00", flap: "#C6CAD1" } as const;
 
 /**
- * The mark's 48-unit markup. Full colour by default; `duo` flattens it to two colours (the ribbon
- * takes the glyph's) for small footers. The bow's tile-coloured outline separates it from the band.
+ * The chrome mark's 128-unit markup. Every id carries `idPrefix`, so several marks can share one
+ * document; pass a different prefix to each.
  */
-export function markBody(duo?: { tile: string; glyph: string }): string {
-  const tile = duo?.tile ?? MARK_COLORS.tile;
-  const glyph = duo?.glyph ?? MARK_COLORS.glyph;
-  const ribbon = duo?.glyph ?? MARK_COLORS.ribbon;
-  const sheen = duo ? "" : `<path d="${MARK.tile}${MARK.inset}" fill="${MARK_COLORS.sheen}" fill-rule="evenodd"/>`;
+export function markBody(idPrefix = "twm"): string {
+  const id = (name: string) => `${idPrefix}-${name}`;
+  const url = (name: string) => `url(#${id(name)})`;
+  const ref = (name: string) => `href="#${id(name)}"`;
+  const fade = (stops: [number, number][]) => stops.map(([o, a]) => `<stop offset="${o}" stop-color="#FFFFFF" stop-opacity="${a}"/>`).join("");
+  const peel = `gradientUnits="userSpaceOnUse" x1="111" y1="17" x2="115.14" y2="12.86"`;
+  const glyphSpan = `gradientUnits="userSpaceOnUse" x1="0" y1="36.5" x2="0" y2="92.5"`;
   return (
-    `<path d="${MARK.tile}" fill="${tile}"/>${sheen}<path d="${MARK.monogram}" fill="${glyph}"/><path d="${MARK.band}" fill="${ribbon}"/>` +
-    `<path d="${MARK.bow}" fill="${ribbon}" stroke="${tile}" stroke-linejoin="round"/><path d="${MARK.knot}" fill="${ribbon}" stroke="${tile}"/>`
+    `<defs><path id="${id("sq")}" d="${MARK.squircle}"/><path id="${id("tw")}" d="${MARK.monogram}"/>` +
+    `<clipPath id="${id("sqc")}"><use ${ref("sq")}/></clipPath><clipPath id="${id("twc")}"><use ${ref("tw")}/></clipPath>` +
+    `<linearGradient id="${id("chrome")}" ${glyphSpan}><stop offset="0" stop-color="#FFFFFF"/><stop offset=".25" stop-color="#F3F4F6"/><stop offset=".5" stop-color="#D7D9DE"/><stop offset=".76" stop-color="#B4B8C0"/><stop offset="1" stop-color="#ADB1BA"/></linearGradient>` +
+    `<linearGradient id="${id("bevel")}" ${glyphSpan}>${fade([[0.3, 0], [1, 0.8]])}</linearGradient>` +
+    `<radialGradient id="${id("rimt")}" gradientUnits="userSpaceOnUse" cx="64" cy="4" r="64" gradientTransform="matrix(1 0 0 .5 0 2)">${fade([[0, 0.87], [0.21, 0.75], [0.35, 0.56], [0.59, 0.38], [0.85, 0.2], [1, 0]])}</radialGradient>` +
+    `<radialGradient id="${id("rimb")}" gradientUnits="userSpaceOnUse" cx="64" cy="124" r="64" gradientTransform="matrix(1 0 0 .5 0 62)">${fade([[0, 0.57], [0.35, 0.4], [0.6, 0.28], [0.85, 0.12], [1, 0]])}</radialGradient>` +
+    `<filter id="${id("soft")}" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation=".5"/></filter>` +
+    `<filter id="${id("drop")}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.3"/></filter>` +
+    `<clipPath id="${id("cut")}"><path d="${MARK.cut}"/></clipPath>` +
+    `<linearGradient id="${id("under")}" ${peel}><stop offset="0" stop-color="#A93100"/><stop offset=".42" stop-color="#FF4D00"/><stop offset="1" stop-color="#FF5A14"/></linearGradient>` +
+    `<linearGradient id="${id("foil")}" ${peel}><stop offset="0" stop-color="#7E838C"/><stop offset=".2" stop-color="#F4F5F8"/><stop offset=".62" stop-color="#C6CAD1"/><stop offset="1" stop-color="#9FA4AD"/></linearGradient></defs>` +
+    `<use ${ref("sq")} transform="translate(0 1.6)" opacity=".16" filter="${url("drop")}"/><use ${ref("sq")} fill="#000000"/>` +
+    `<g clip-path="${url("sqc")}"><g fill="none" stroke-width="1.2" filter="${url("soft")}"><use ${ref("sq")} stroke="${url("rimt")}"/><use ${ref("sq")} stroke="${url("rimb")}"/></g></g>` +
+    `<path d="${MARK.cut}" fill="${url("under")}" clip-path="${url("sqc")}"/>` +
+    `<use ${ref("sq")} fill="${url("foil")}" clip-path="${url("cut")}" transform="matrix(0 1 1 0 94 -94)"/>` +
+    `<use ${ref("tw")} fill="${url("chrome")}"/><use ${ref("tw")} fill="none" stroke="${url("bevel")}" stroke-width=".7" clip-path="${url("twc")}"/>`
   );
 }
 
-/** The full-colour mark as a standalone file: the favicon, and the source of the PNG icons. */
-export function markDocument(): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">${markBody()}</svg>`;
+/**
+ * The mark in solid fills with no ids, for card footers and the paper card. Full colour by default;
+ * `duo` draws it in two colours: the peeled corner is cut away and the flap takes the glyph's colour.
+ */
+export function markFlatBody(duo?: { tile: string; glyph: string }): string {
+  const { tile, glyph, under, flap } = duo ? { ...duo, under: null, flap: duo.glyph } : MARK_COLORS;
+  return (
+    `<path d="${MARK.flatTile}" fill="${tile}"/>` +
+    (under ? `<path d="${MARK.flatUnder}" fill="${under}"/>` : "") +
+    `<path d="${MARK.flatFlap}" fill="${flap}"/><path d="${MARK.monogram}" fill="${glyph}"/>`
+  );
+}
+
+/** The chrome mark as a standalone file: the favicon, and the source of the PNG icons. */
+export function markDocument(viewBox = "0 0 128 128"): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${markBody()}</svg>`;
 }

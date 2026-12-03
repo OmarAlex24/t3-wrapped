@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { formatTerminalSummary, parseCliOptions } from "../src/cli/index";
 import { loadAvatar } from "../src/render/node";
-import { markDocument } from "../src/render/mark";
+import { markBody, markDocument, markFlatBody } from "../src/render/mark";
 import { CLI_COMMAND, DEMO, DEMO_FILES, DEMO_STDOUT, FAQ, buildCommand, buildPrompt, sanitizeHandle } from "../web/src/site/content";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -127,5 +127,18 @@ describe("the mark's icon files", () => {
   it("are drawn from the renderer's mark", () => {
     expect(read("web/public/favicon.svg")).toBe(markDocument());
     expect(read("web/story-template.html")).toContain(`<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(markDocument())}" />`);
+  });
+
+  it("never repeat an id when several marks share a document", () => {
+    const ids = [...(markBody("nav") + markBody("footer")).matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const ref of (markBody("nav").match(/#[\w-]+/g) ?? []).filter((r) => !/^#[0-9A-F]{6}$/i.test(r))) expect(ref).toMatch(/^#nav-/);
+  });
+
+  it("have a flat variant with no ids, gradients, filters or opacity for footers", () => {
+    for (const body of [markFlatBody(), markFlatBody({ tile: "#FAFAFA", glyph: "#09090B" })]) {
+      for (const banned of [" id=", "url(", "Gradient", "filter", "opacity", "clip"]) expect(body).not.toContain(banned);
+    }
   });
 });
