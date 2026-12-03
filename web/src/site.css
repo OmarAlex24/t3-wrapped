@@ -635,9 +635,13 @@ html {
     0 40px 80px -40px #000;
 }
 /* The paper datasheet is its own edge on black: square, unframed, no drop shadow. */
-.lp-card--signature img {
+.lp-card--datasheet img {
   border-radius: 0;
   box-shadow: none;
+}
+/* The obsidian sheet is not: one hairline keeps its edge on the black page. */
+.lp-card--signature-dark img {
+  box-shadow: 0 0 0 1px var(--border-strong);
 }
 
 .lp-choice {

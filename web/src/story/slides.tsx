@@ -3,7 +3,7 @@ import type { WrappedData } from "../../../src/contract";
 import { formatCompact, formatDayLabel, formatHour, formatInt, formatPercent, formatUsd } from "../../../src/core/format";
 import { safeAvatarImageUri } from "../../../src/core/avatar-image";
 import { avatarDotPaths, resolveAvatar, type CardModel, type Theme } from "../../../src/render/index";
-import { formatHours, gitSummary, num, numbers, opsSummary } from "../../../src/render/model";
+import { formatHours, formatPassRate, formatRunLength, gitSummary, num, numbers, opsSummary, runOutcomes, shellPassRate } from "../../../src/render/model";
 import { measureText, type FontKey } from "../../../src/render/text";
 import { useCountUp } from "./hooks";
 
@@ -512,8 +512,19 @@ function Ops({ data, font }: SlideProps) {
   if (!ops) return null;
   const hours = ops.agentHours;
   const weeks = Math.round(hours / 40);
+  const pass = shellPassRate(ops);
+  const outcomes = runOutcomes(ops);
+  const sessions = ops.mobileSessions + ops.desktopSessions;
+  // Newer reports carry more than fits: the first four that exist, the rest left to the card.
   const rows = [
-    { label: "Shell commands", value: ops.shellCommands > 0 ? formatCompact(ops.shellCommands) : "", note: ops.fileEdits > 0 ? `${formatCompact(ops.fileEdits)} file edits` : "" },
+    {
+      label: "Shell commands",
+      value: ops.shellCommands > 0 ? formatCompact(ops.shellCommands) : "",
+      note: pass !== null ? `${formatPassRate(pass)} pass` : ops.fileEdits > 0 ? `${formatCompact(ops.fileEdits)} file edits` : "",
+    },
+    { label: "Runs completed", value: outcomes ? formatPassRate(outcomes.rate) : "", note: ops.interrupts > 0 ? `${formatInt(ops.interrupts)} stops` : "" },
+    { label: "Compactions", value: ops.compactions > 0 ? formatInt(ops.compactions) : "", note: "context windows" },
+    { label: "From mobile", value: ops.mobileSessions > 0 ? formatInt(ops.mobileSessions) : "", note: sessions > 0 ? `of ${formatInt(sessions)} sessions` : "" },
     { label: "Peak parallel", value: ops.peakParallelAgents > 1 ? formatInt(ops.peakParallelAgents) : "", note: "agents at once" },
     {
       label: "Worktrees",
@@ -521,7 +532,9 @@ function Ops({ data, font }: SlideProps) {
       note: ops.worktreeShare > 0 ? `${formatPercent(ops.worktreeShare)} of threads` : "",
     },
     { label: "Marathon thread", value: ops.marathonThreadRuns > 1 ? formatInt(ops.marathonThreadRuns) : "", note: "runs in one thread" },
-  ].filter((row) => row.value);
+  ]
+    .filter((row) => row.value)
+    .slice(0, 4);
   const autonomy = ops.autonomy;
   const split = autonomy
     ? [
@@ -547,7 +560,7 @@ function Ops({ data, font }: SlideProps) {
           {weeks >= 1 ? (
             <p className="lede rise" style={d(3)}>
               About <strong>{formatInt(weeks)}</strong> forty-hour work {weeks === 1 ? "week" : "weeks"}
-              {ops.avgRunSeconds > 0 ? <>, {ops.avgRunSeconds >= 90 ? `${Math.round(ops.avgRunSeconds / 60)} min` : `${Math.round(ops.avgRunSeconds)}s`} a run</> : null}.
+              {ops.avgRunSeconds > 0 ? <>, {formatRunLength(ops.avgRunSeconds)} a run</> : null}.
             </p>
           ) : null}
         </>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
-import { DEFAULT_CARD_OPTIONS, DISCLAIMER, SITE_URL, THEME_IDS, type CardFormat, type ThemeId, type WrappedData } from "../../../src/contract";
-import { buildCardModel, getTheme, type Theme } from "../../../src/render/index";
+import { CARD_FORMATS, CARD_SIZES, DEFAULT_CARD_OPTIONS, DISCLAIMER, SITE_URL, THEME_IDS, type CardFormat, type ThemeId, type WrappedData } from "../../../src/contract";
+import { buildCardModel, getTheme, signaturePalette, type Theme } from "../../../src/render/index";
 import { FONT_FACES } from "../../../src/render/text";
 import { cardDataUrl, cardFileName, cardPngBlob, downloadBlob } from "../card-image";
 import { Mark } from "../Mark";
@@ -150,7 +150,7 @@ export function Story({ data, initialTheme = DEFAULT_CARD_OPTIONS.theme, initial
 
   return (
     <div
-      className={`story theme-${themeId}`}
+      className={`story theme-${themeId}${signaturePalette(themeId) ? " theme-datasheet" : ""}`}
       style={themeVars(theme)}
       ref={rootRef}
       tabIndex={-1}
@@ -239,6 +239,9 @@ export function Story({ data, initialTheme = DEFAULT_CARD_OPTIONS.theme, initial
   );
 }
 
+const FORMAT_RATIOS: Record<CardFormat, string> = { story: "9:16", square: "1:1", landscape: "16:9" };
+const FORMAT_NAMES: Record<CardFormat, string> = { story: "Story, 9:16", square: "Square, 1:1", landscape: "Landscape, 16:9 for X and Discord" };
+
 interface FinaleProps {
   data: WrappedData;
   themeId: ThemeId;
@@ -267,16 +270,16 @@ function Finale({ data, themeId, setThemeId, showCost, setShowCost, onReplay }: 
   return (
     <div className="finale" data-no-nav>
       <div className={`finale__card finale__card--${format}`}>
-        <img src={src} alt={`Your t3-wrapped card in the ${getTheme(themeId).name} theme`} width={format === "story" ? 1080 : 1200} height={format === "story" ? 1920 : 1200} />
+        <img src={src} alt={`Your t3-wrapped card in the ${getTheme(themeId).name} theme`} width={CARD_SIZES[format].width} height={CARD_SIZES[format].height} />
       </div>
       <div className="finale__controls">
         <button type="button" className="btn btn--primary" onClick={download} disabled={status === "working"}>
           {status === "working" ? "Rendering…" : status === "done" ? "Downloaded ✓" : "Download PNG"}
         </button>
         <div className="segmented" role="group" aria-label="Card format">
-          {(["story", "square"] as const).map((f) => (
-            <button key={f} type="button" aria-pressed={format === f} onClick={() => setFormat(f)}>
-              {f === "story" ? "9:16" : "1:1"}
+          {CARD_FORMATS.map((f) => (
+            <button key={f} type="button" aria-pressed={format === f} onClick={() => setFormat(f)} aria-label={FORMAT_NAMES[f]}>
+              {FORMAT_RATIOS[f]}
             </button>
           ))}
         </div>
