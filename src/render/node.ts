@@ -18,6 +18,7 @@ import {
 import { safeAvatarImageUri } from "../core/avatar-image";
 import { ditherAvatar } from "./avatar";
 import { renderCardSvg } from "./card";
+import { renderPackSvgs } from "./pack";
 import { STORY_PAYLOAD_PLACEHOLDER, serializeStoryPayload } from "./story-payload";
 
 export const FONT_FILES = [
@@ -63,11 +64,19 @@ function resvgOptions(extra: ResvgRenderOptions = {}): ResvgRenderOptions {
   };
 }
 
-/** Rasterizes the card to PNG bytes with the bundled fonts, never system fonts. */
-export async function renderCardPng(data: WrappedData, options?: Partial<CardOptions>): Promise<Uint8Array> {
-  const svg = renderCardSvg(data, options);
+function rasterize(svg: string): Uint8Array {
   const png = new Resvg(svg, resvgOptions({ fitTo: { mode: "original" } })).render().asPng();
   return new Uint8Array(png.buffer, png.byteOffset, png.byteLength);
+}
+
+/** Rasterizes the card to PNG bytes with the bundled fonts, never system fonts. */
+export async function renderCardPng(data: WrappedData, options?: Partial<CardOptions>): Promise<Uint8Array> {
+  return rasterize(renderCardSvg(data, options));
+}
+
+/** Rasterizes the four social pack sheets, in order, at `PACK_SIZE` each. */
+export async function renderPackPngs(data: WrappedData, options?: Partial<CardOptions>): Promise<Uint8Array[]> {
+  return renderPackSvgs(data, options).map(rasterize);
 }
 
 /** Returns the self-contained interactive story HTML with `data` embedded. */

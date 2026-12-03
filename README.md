@@ -5,7 +5,7 @@
 > An unofficial, community-made Year in Review tool for T3 Code users. Not affiliated with or endorsed by T3 Tools, Inc.
 
 <p align="center">
-  <img src="docs/card-signature.png" alt="Example t3-wrapped card in the Signature theme, a printed datasheet on warm paper: agent runs charted by month, then numbered cells for agent time, shell commands, tokens, streak, autonomy and subagents, the model mix and a year of daily activity" width="360">
+  <img src="docs/card-signature.png" alt="Example t3-wrapped card in the Signature theme, a printed datasheet on warm paper: a portrait ringed by a power-score dial and an autonomy stamp, agent runs charted by month, then numbered cells for agent time, shell commands with their pass rate, tokens with their cache hit rate, streak, compactions and subagents, the model mix and a year of daily activity" width="360">
 </p>
 
 The card above is generated from built-in demo data (`npx t3-wrapped --demo`).
@@ -20,7 +20,7 @@ This reads `~/.t3/userdata`, prints a summary in the terminal, and writes three 
 
 | File | What it is |
 | --- | --- |
-| `t3-wrapped-2026.png` | The shareable card, 1080×1920 (or 1200×1200 with `--format square`) |
+| `t3-wrapped-2026.png` | The shareable card, 1080×1920 (1200×1200 with `--format square`, 1600×900 with `--format landscape`) |
 | `t3-wrapped-2026.html` | A self-contained interactive story. Double-click it; it needs no server and no network |
 | `t3-wrapped-2026.json` | The summary the other two are built from |
 
@@ -49,8 +49,10 @@ Requires Node.js 22.13 or newer.
 | `--no-transcripts` | Turn off provider transcript scanning in the no T3 data fallback |
 | `--handle <name>` | Handle shown on the card, without the `@`. Detected from local git config when omitted |
 | `--avatar <path\|github:user>` | PNG, JPEG, GIF or WebP image to use for the card's avatar. The photo is written to the JSON file and the HTML story only: share links and `--json` output never include it |
-| `--theme <signature\|neon\|obsidian\|terminal>` | Card and story look. Defaults to `signature` |
-| `--format <story\|square>` | Card shape. Defaults to `story` |
+| `--theme <signature\|signature-dark\|neon\|obsidian\|terminal>` | Card and story look. Defaults to `signature`. `signature-dark` is the same datasheet on matte obsidian, made for X dark mode and Discord |
+| `--format <story\|square\|landscape>` | Card shape: 9:16, 1:1, or 16:9 (1600×900, shown uncropped in X and Discord feeds). Defaults to `story` |
+| `--pack` | Also write a four-card social pack, `t3-wrapped-2026-pack-1.png` to `-pack-4.png`, 1200×900 each (4:3, the shape X's and Discord's 2×2 image grids crop least): overview, agent ops, models/tokens/code, and rhythm. Drawn in `signature` or `signature-dark`; the tiled themes use `signature-dark` |
+| `--frame` | Set the card (and pack) on a gallery mat with registration marks. The image keeps its pixel size and shape |
 | `--no-cost` | Leave every dollar figure out of the card, story, JSON and share link |
 | `--private` | Replace project names with `Project 1`, `Project 2`, … |
 | `--demo` | Deterministic showcase data, no T3 Code install needed |

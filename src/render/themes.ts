@@ -1,4 +1,5 @@
 import type { ThemeId } from "../contract";
+import { MARK_COLORS } from "./mark";
 import type { FontKey } from "./text";
 
 export interface TileStyle {
@@ -47,12 +48,33 @@ export interface Theme {
   /** Face for the huge stat numbers. */
   numbers: FontKey;
   powerAccent: string;
+  /** The gallery mat a framed card sits on: board, hard shadow, the card's edge line and the registration marks. */
+  mat: { fill: string; shadow: string; edge: string; mark: string };
 }
 
 /**
- * The signature palette: a printed datasheet. Flat paper, matte ink, graphite and stone greys, and
- * one signal orange kept for the few marks that should be seen first.
+ * A datasheet palette for the signature layouts: flat paper, matte ink, graphite and stone greys,
+ * and one signal orange kept for the few marks that should be seen first.
  */
+export interface SignaturePalette {
+  paper: string;
+  /** A sheet a step off the paper: empty bars, the avatar ground. */
+  tint: string;
+  ink: string;
+  graphite: string;
+  warm: string;
+  stone: string;
+  hairline: string;
+  signal: string;
+  /** Cadence levels 0..3, then the peak. */
+  heat: [string, string, string, string, string];
+  /** Model and language segments, largest first. */
+  series: [string, string, string, string, string];
+  /** Flat colours of the brand mark in the masthead, legible on this paper. */
+  mark: { tile: string; glyph: string; under: string; flap: string };
+}
+
+/** Light: a printed datasheet on warm paper. */
 export const PAPER = {
   paper: "#F4F3EE",
   ink: "#111111",
@@ -62,41 +84,84 @@ export const PAPER = {
   tint: "#EAE7DF",
   hairline: "rgba(17,17,17,0.16)",
   signal: "#FF4D00",
-} as const;
+  heat: ["#E4E1D7", "#B8B4A8", "#6B685F", "#111111", "#FF4D00"],
+  series: ["#111111", "#FF4D00", "#57554E", "#9A978E", "#C9C5B8"],
+  mark: MARK_COLORS,
+} as const satisfies SignaturePalette;
 
-const signature: Theme = {
-  id: "signature",
-  name: "Signature",
-  bg: PAPER.paper,
-  texture: "none",
-  textureColor: PAPER.ink,
-  text: PAPER.ink,
-  muted: PAPER.graphite,
-  surface: PAPER.tint,
-  surfaceBorder: PAPER.hairline,
-  frame: PAPER.ink,
-  paper: PAPER.paper,
-  inkDot: PAPER.ink,
-  portrait: "photo",
-  badgeFill: PAPER.paper,
-  badgeInk: PAPER.ink,
-  badgeFont: "mono800",
-  cursor: false,
-  // Story slides: paper and stone sheets, one inverted ink spread for the swarm.
-  tiles: [
-    { fill: PAPER.paper, ink: PAPER.ink, sub: PAPER.graphite, mark: PAPER.ink, peak: PAPER.signal, border: PAPER.hairline },
-    { fill: PAPER.tint, ink: PAPER.ink, sub: PAPER.graphite, mark: PAPER.ink, peak: PAPER.signal, border: PAPER.hairline },
-    { fill: PAPER.paper, ink: PAPER.ink, sub: PAPER.graphite, mark: PAPER.ink, peak: PAPER.signal, border: PAPER.hairline },
-    { fill: PAPER.ink, ink: PAPER.paper, sub: PAPER.warm, mark: PAPER.paper, peak: PAPER.signal },
-    { fill: PAPER.tint, ink: PAPER.ink, sub: PAPER.graphite, mark: PAPER.stone, peak: PAPER.ink, border: PAPER.hairline },
-  ],
-  series: [PAPER.ink, PAPER.signal, PAPER.graphite, PAPER.warm, PAPER.stone],
-  heat: ["#E4E1D7", "#B8B4A8", "#6B685F", PAPER.ink, PAPER.signal],
-  sparkle: PAPER.ink,
-  display: "sans600",
-  numbers: "sans600",
-  powerAccent: PAPER.signal,
-};
+/** Dark: the same sheet on matte obsidian, tuned for X dark mode and Discord. */
+export const CARBON = {
+  paper: "#0C0C0E",
+  ink: "#F4F3EE",
+  graphite: "#9D9A90",
+  warm: "#6A675F",
+  stone: "#3A3935",
+  tint: "#141418",
+  hairline: "rgba(244,243,238,0.14)",
+  signal: "#FF4D00",
+  heat: ["#18181C", "#2E2D2A", "#5E5B53", "#C8C5BA", "#FF4D00"],
+  series: ["#F4F3EE", "#FF4D00", "#9D9A90", "#6A675F", "#3A3935"],
+  // On obsidian the black tile would vanish, so the mark is inverted: an ivory tile, dark glyph.
+  mark: { tile: "#F4F3EE", glyph: "#0C0C0E", under: "#FF4D00", flap: "#9D9A90" },
+} as const satisfies SignaturePalette;
+
+/** The datasheet palette a theme draws its signature layouts with; null for the tiled themes. */
+export function signaturePalette(id: ThemeId): SignaturePalette | null {
+  if (id === "signature") return PAPER;
+  if (id === "signature-dark") return CARBON;
+  return null;
+}
+
+function datasheetTheme(id: ThemeId, name: string, P: SignaturePalette, inverse: { fill: string; ink: string; sub: string }, mat: Theme["mat"]): Theme {
+  return {
+    id,
+    name,
+    bg: P.paper,
+    texture: "none",
+    textureColor: P.ink,
+    text: P.ink,
+    muted: P.graphite,
+    surface: P.tint,
+    surfaceBorder: P.hairline,
+    frame: P.ink,
+    paper: P.paper,
+    inkDot: P.ink,
+    portrait: "photo",
+    badgeFill: P.paper,
+    badgeInk: P.ink,
+    badgeFont: "mono800",
+    cursor: false,
+    // Story slides: paper and tinted sheets, one inverted spread for the swarm.
+    tiles: [
+      { fill: P.paper, ink: P.ink, sub: P.graphite, mark: P.ink, peak: P.signal, border: P.hairline },
+      { fill: P.tint, ink: P.ink, sub: P.graphite, mark: P.ink, peak: P.signal, border: P.hairline },
+      { fill: P.paper, ink: P.ink, sub: P.graphite, mark: P.ink, peak: P.signal, border: P.hairline },
+      { fill: inverse.fill, ink: inverse.ink, sub: inverse.sub, mark: inverse.ink, peak: P.signal },
+      { fill: P.tint, ink: P.ink, sub: P.graphite, mark: P.stone, peak: P.ink, border: P.hairline },
+    ],
+    series: [...P.series],
+    heat: [...P.heat],
+    sparkle: P.ink,
+    display: "sans600",
+    numbers: "sans600",
+    powerAccent: P.signal,
+    mat,
+  };
+}
+
+const signature = datasheetTheme("signature", "Signature", PAPER, { fill: PAPER.ink, ink: PAPER.paper, sub: PAPER.warm }, {
+  fill: "#E2DFD5",
+  shadow: "#CBC7BB",
+  edge: PAPER.ink,
+  mark: PAPER.graphite,
+});
+
+const signatureDark = datasheetTheme("signature-dark", "Signature Dark", CARBON, { fill: CARBON.ink, ink: CARBON.paper, sub: "#5A5750" }, {
+  fill: "#1B1B1F",
+  shadow: "#050506",
+  edge: "#3A3935",
+  mark: CARBON.warm,
+});
 
 const neon: Theme = {
   id: "neon",
@@ -129,6 +194,7 @@ const neon: Theme = {
   display: "display900",
   numbers: "display900",
   powerAccent: "#D4FF33",
+  mat: { fill: "#141418", shadow: "#020203", edge: "#26262C", mark: "#5A5A63" },
 };
 
 const obsidian: Theme = {
@@ -162,6 +228,7 @@ const obsidian: Theme = {
   display: "display900",
   numbers: "display900",
   powerAccent: "#F0AE45",
+  mat: { fill: "#171614", shadow: "#030303", edge: "#3A3833", mark: "#6F6B63" },
 };
 
 const terminal: Theme = {
@@ -195,9 +262,10 @@ const terminal: Theme = {
   display: "mono800",
   numbers: "mono800",
   powerAccent: "#3DFF7A",
+  mat: { fill: "#08120B", shadow: "#010301", edge: "#15401F", mark: "#2F6B40" },
 };
 
-export const THEMES: Record<ThemeId, Theme> = { signature, neon, obsidian, terminal };
+export const THEMES: Record<ThemeId, Theme> = { signature, "signature-dark": signatureDark, neon, obsidian, terminal };
 
 export function getTheme(id: ThemeId | undefined): Theme {
   return (id && THEMES[id]) || signature;

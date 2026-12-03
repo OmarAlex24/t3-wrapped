@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { AVATAR_IMAGE_URI_MAX_LENGTH, CARD_FORMATS, type WrappedData } from "../../src/contract";
+import { AVATAR_IMAGE_URI_MAX_LENGTH, CARD_FORMATS, CARD_SIZES, type WrappedData } from "../../src/contract";
 import { safeAvatarImageUri } from "../../src/core/avatar-image";
 import { buildCardSvg } from "../../src/render/index";
 import { buildCardModel } from "../../src/render/model";
 import { renderCardPng } from "../../src/render/node";
 import { measureText } from "../../src/render/text";
-import { PAPER } from "../../src/render/themes";
-import { SAMPLES, emptyData, gitOnlyData, hugeData, hybridData, hybridLeanData, omarData, opsSparseData, pngDataUri, sparseData, v1Data } from "./samples";
+import { CARBON, PAPER } from "../../src/render/themes";
+import { SAMPLES, demo, emptyData, gitOnlyData, hugeData, hybridData, hybridLeanData, omarData, opsSparseData, pngDataUri, sparseData, v1Data } from "./samples";
+
+const SIGNATURE_THEMES = ["signature", "signature-dark"] as const;
 
 /** Text node contents of an SVG, unescaped. */
 function texts(svg: string): string[] {
@@ -18,14 +20,31 @@ function withPhoto(data: WrappedData, uri: string): WrappedData {
 }
 
 describe("signature card", () => {
-  it("is flat: no filter, blur, gradient, pattern, shadow or faded glow in any sample", () => {
+  it("is flat: no filter, blur, gradient, pattern, shadow or faded glow in any sample, framed or not", () => {
     for (const [name, data] of Object.entries(SAMPLES)) {
-      for (const format of CARD_FORMATS) {
-        const svg = buildCardSvg(withPhoto(data, pngDataUri()), { format });
-        for (const banned of ["<filter", "feGaussianBlur", "Gradient", "<pattern", "opacity", "shadow", "Unbounded"]) {
-          expect(svg, `${name}/${format}: ${banned}`).not.toContain(banned);
+      for (const theme of SIGNATURE_THEMES) {
+        for (const format of CARD_FORMATS) {
+          for (const framed of [false, true]) {
+            const svg = buildCardSvg(withPhoto(data, pngDataUri()), { theme, format, framed });
+            for (const banned of ["<filter", "feGaussianBlur", "Gradient", "<pattern", "opacity", "shadow", "Unbounded"]) {
+              expect(svg, `${name}/${theme}/${format}: ${banned}`).not.toContain(banned);
+            }
+          }
         }
       }
+    }
+  });
+
+  it("draws Signature Dark from the same layout on its own obsidian palette", () => {
+    for (const format of CARD_FORMATS) {
+      const light = buildCardSvg(omarData(), { format });
+      const dark = buildCardSvg(omarData(), { theme: "signature-dark", format });
+      const { width, height } = CARD_SIZES[format];
+      expect(dark).toContain(`<rect width="${width}" height="${height}" fill="${CARBON.paper}"/>`);
+      expect(light).toContain(`<rect width="${width}" height="${height}" fill="${PAPER.paper}"/>`);
+      for (const lightOnly of [PAPER.ink, PAPER.stone, PAPER.hairline, PAPER.heat[0]]) expect(dark).not.toContain(lightOnly);
+      // Same sheet, same words: only the colours differ.
+      expect(texts(dark)).toEqual(texts(light));
     }
   });
 
@@ -115,7 +134,7 @@ describe("signature card", () => {
       ["SHELL COMMANDS", "331K", "38.3K edits · 696 plans"],
       ["TOKENS", "244B", "$900K saved · 97% cache"],
       ["STREAK", "129d", "Jul 27 – Dec 2 · 274 active days"],
-      ["AUTONOMY", "FULL YOLO", "62% full-access · 0% approvals"],
+      ["LINES CHANGED", "+4.1M", "-1.6M removed · 61 repos"],
       ["ORCHESTRATION", "5,221", "subagents · 858-run marathon"],
     ]);
     const lines = texts(buildCardSvg(omarData()));
@@ -123,6 +142,88 @@ describe("signature card", () => {
     expect(lines).toContain("@OmarAlex24");
     expect(lines).toContain("0% APPROVAL-GATED");
     expect(lines).toContain("NOV");
+  });
+
+  it("prints autonomy once: the header stamp carries it and cell 05 goes to a new figure", () => {
+    for (const theme of SIGNATURE_THEMES) {
+      for (const format of CARD_FORMATS) {
+        const lines = texts(buildCardSvg(omarData(), { theme, format }));
+        expect(lines.filter((line) => line === "AUTONOMY"), `${theme}/${format}`).toHaveLength(1);
+        expect(lines.filter((line) => line === "FULL YOLO"), `${theme}/${format}`).toHaveLength(1);
+      }
+    }
+    // A layout without the stamp still gets autonomy in the grid, in its old place.
+    const unstamped = buildCardModel(omarData(), { showCost: true, autonomyStamp: false }).specs;
+    expect(unstamped[4]).toMatchObject({ label: "AUTONOMY", value: "FULL YOLO" });
+  });
+
+  it("surfaces the richer T3 telemetry when the report has it: pass rates, compactions, mobile", () => {
+    const { specs } = buildCardModel(demo, { showCost: true });
+    expect(specs.map((cell) => cell.label)).toEqual(["AGENT TIME", "SHELL COMMANDS", "TOKENS", "STREAK", "COMPACTIONS", "ORCHESTRATION"]);
+    const [, shell, tokens, streak, compactions, orchestration] = specs;
+    expect(shell?.sub[0]).toBe("93% pass");
+    expect(shell?.meter).toEqual({ kind: "ratio", value: 1 - 3920 / 64218 });
+    expect(tokens?.meter).toMatchObject({ kind: "ratio" });
+    expect(streak?.meter).toMatchObject({ kind: "span" });
+    expect(compactions).toMatchObject({ value: "1,842", sub: ["96% runs ok", "693 stops", "1,247 questions"], meter: { kind: "split", parts: [16981, 215, 344] } });
+    expect(orchestration?.sub).toEqual(["subagents", "84-run marathon", "118 mobile"]);
+    // A pass rate rounds down: a year with failures never reads 100%.
+    const nearPerfect = structuredClone(demo);
+    nearPerfect.ops = { ...nearPerfect.ops!, shellCommands: 100_000, shellFailed: 1 };
+    expect(buildCardModel(nearPerfect, { showCost: true }).specs[1]?.sub[0]).toBe("99% pass");
+  });
+
+  it("falls back cleanly on reports without the new fields: no pass rate, no zeros, no blanks", () => {
+    const old = buildCardModel(omarData(), { showCost: true }).specs;
+    expect(old.find((cell) => cell.key === "shell")?.sub.join(" ")).not.toMatch(/pass/);
+    expect(old.find((cell) => cell.key === "shell")?.meter).toBeUndefined();
+    expect(old.map((cell) => cell.key)).not.toContain("compactions");
+    // No ops and no Git: the hour of day takes cell five, with its 24-hour chart.
+    const v1 = buildCardModel(v1Data(), { showCost: true }).specs;
+    expect(v1[2]).toMatchObject({ label: "PEAK HOUR", value: "10 PM", meter: { kind: "hours", peak: 22 } });
+    expect(v1.map((cell) => cell.label)).toContain("ORCHESTRATION");
+    for (const data of [v1Data(), gitOnlyData(), emptyData(), sparseData()]) {
+      for (const theme of SIGNATURE_THEMES) {
+        for (const format of CARD_FORMATS) {
+          expect(texts(buildCardSvg(data, { theme, format })).join("\n")).not.toMatch(/NaN|undefined|null|\b0% pass/);
+        }
+      }
+    }
+  });
+
+  it("names every model in full in the legend: no ellipsis on real model names", () => {
+    const names = ["DeepSeek V4.1 Flash", "Gemini 4 Neon", "Opus 5.5", "Fable 5.2", "SWE-2.1"];
+    const data = omarData();
+    data.models.byRuns = names.map((name, i) => ({ id: name.toLowerCase(), name, runs: 1000 - i * 100, tokens: 0, share: [0.38, 0.24, 0.18, 0.12, 0.08][i]! }));
+    data.models.top = data.models.byRuns[0]!;
+    for (const theme of SIGNATURE_THEMES) {
+      for (const format of CARD_FORMATS) {
+        const svg = buildCardSvg(data, { theme, format });
+        const mixed = svg.slice(svg.indexOf("MODEL MIX"), svg.indexOf("CADENCE"));
+        const lines = texts(mixed);
+        expect(lines.join("|"), `${theme}/${format}`).not.toContain("…");
+        // A name may break onto a second line at a space, never mid-word.
+        const joined = lines.join(" ");
+        for (const name of names) expect(joined, `${theme}/${format}: ${name}`).toContain(name);
+        // Every legend name stays at 12 px or more.
+        for (const m of mixed.matchAll(/font-size="([\d.]+)"[^>]*>([^<]*)</g)) {
+          if (names.some((name) => (m[2] ?? "") !== "" && name.includes(m[2] ?? ""))) expect(Number(m[1]), `${format}: ${m[2]}`).toBeGreaterThanOrEqual(12);
+        }
+      }
+    }
+  });
+
+  it("rings the portrait with a 50-tick dial: the Power Score's share in signal orange", () => {
+    for (const theme of SIGNATURE_THEMES) {
+      const svg = buildCardSvg(omarData(), { theme });
+      const dial = [...svg.matchAll(/<path d="((?:M[\d.]+ [\d.]+L[\d.]+ [\d.]+)+)" stroke="([^"]+)" stroke-width/g)];
+      const ticks = (fill?: string) => dial.filter((m) => !fill || m[2] === fill).reduce((sum, m) => sum + (m[1]!.split("M").length - 1), 0);
+      expect(ticks(PAPER.signal), theme).toBe(48);
+      expect(ticks(), theme).toBe(50);
+    }
+    const zero = omarData();
+    zero.power = { ...zero.power, score: 0 };
+    expect(buildCardSvg(zero)).not.toMatch(new RegExp(`<path d="M[^"]+" stroke="${PAPER.signal}"`));
   });
 
   it("prints no dollar figure anywhere with cost hidden", () => {
@@ -167,7 +268,7 @@ describe("signature card", () => {
     wide.activity = { ...wide.activity, activeDays: 1_234_567 };
     const swatches = ["#E4E1D7", "#B8B4A8", "#6B685F", PAPER.ink, PAPER.signal];
     for (const data of [omarData(), wide]) {
-      for (const format of CARD_FORMATS) {
+      for (const format of ["story", "square"] as const) {
         const svg = buildCardSvg(data, { format });
         const header = svg.slice(svg.lastIndexOf("CADENCE</text>") - 400, svg.indexOf('<g id="heatmap">'));
         const span = (label: string) => {
@@ -189,6 +290,20 @@ describe("signature card", () => {
         expect(keyCells.map((m) => m[2]), format).toEqual(swatches);
       }
     }
+  });
+
+  it("keys the landscape cadence in a side column, with the day count large, clear of the matrix", () => {
+    const svg = buildCardSvg(omarData(), { format: "landscape" });
+    const cadence = svg.slice(svg.lastIndexOf("CADENCE</text>") - 400);
+    const lines = texts(cadence);
+    for (const word of ["2026 CADENCE", "274", "ACTIVE DAYS", "LESS", "PEAK"]) expect(lines).toContain(word);
+    const keyX = Number(/<text x="([\d.]+)"[^>]*>PEAK<\/text>/.exec(cadence)?.[1]);
+    const matrix = cadence.slice(cadence.indexOf('<g id="heatmap">'), cadence.indexOf("</g></g>", cadence.indexOf('<g id="heatmap">')));
+    const cells = [...matrix.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)"/g)];
+    const first = Math.min(...cells.map((m) => Number(m[1])));
+    const last = Math.max(...cells.map((m) => Number(m[1]) + Number(m[2])));
+    expect(first - keyX).toBeGreaterThan(40);
+    expect(last).toBeLessThan(CARD_SIZES.landscape.width - 48);
   });
 
   it("rasterizes the photo with resvg", async () => {

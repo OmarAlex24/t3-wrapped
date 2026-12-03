@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CARD_FORMATS, CARD_SIZES, THEME_IDS, type WrappedData } from "../../src/contract";
 import { buildCardSvg, ditherAvatar, identiconAvatar } from "../../src/render/index";
 import { renderCardPng } from "../../src/render/node";
+import { THEMES } from "../../src/render/themes";
 import { FONT_FACES, fitText, measureText, type FontKey } from "../../src/render/text";
 import { SAMPLES, demo, emptyData, gitHugeData, gitOnlyData, gitTinyData, gitTokensData, hostileData, hugeData, hybridData, noCostData, sparseData, v1Data } from "./samples";
 
@@ -56,6 +57,38 @@ describe("buildCardSvg", () => {
       const { width, height } = CARD_SIZES[format];
       expect(svg.startsWith(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"`)).toBe(true);
       expect(svg.endsWith("</svg>")).toBe(true);
+    }
+  });
+
+  it("draws an unknown format as the story", () => {
+    expect(buildCardSvg(demo, { format: "banner" as never })).toBe(buildCardSvg(demo, { format: "story" }));
+  });
+
+  it("frames the card on a gallery mat inside the same canvas, scaled, in every theme and format", () => {
+    for (const theme of THEME_IDS) {
+      for (const format of CARD_FORMATS) {
+        const { width, height } = CARD_SIZES[format];
+        const plain = buildCardSvg(demo, { theme, format });
+        const framed = buildCardSvg(demo, { theme, format, framed: true });
+        expect(framed.startsWith(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"`)).toBe(true);
+        expect(framed).toContain(`<rect width="${width}" height="${height}" fill="${THEMES[theme].mat.fill}"/>`);
+        const scale = Number(/<g transform="translate\([\d.]+ [\d.]+\) scale\(([\d.]+)\)">/.exec(framed)?.[1]);
+        expect(scale).toBeGreaterThan(0.85);
+        expect(scale).toBeLessThan(0.95);
+        // The card itself is unchanged inside the mat: every word is still there.
+        expect([...framed.matchAll(/<text [^>]*>([^<]*)</g)].map((m) => m[1])).toEqual([...plain.matchAll(/<text [^>]*>([^<]*)</g)].map((m) => m[1]));
+      }
+    }
+  });
+
+  it("keeps the tiled themes' 16:9 header clear: the title, handle and badge never overlap", () => {
+    for (const theme of ["neon", "obsidian", "terminal"] as const) {
+      const svg = buildCardSvg(demo, { theme, format: "landscape" });
+      const handle = textNodes(svg).find((node) => node.text === "@octoshipper");
+      const titleBase = Number(/y="([\d.]+)"[^>]*>My /.exec(svg)?.[1]);
+      const handleBase = Number(/y="([\d.]+)"[^>]*>@octoshipper</.exec(svg)?.[1]);
+      // The handle's cap top sits below the title's baseline.
+      expect(handleBase - handle!.size * 0.73 - titleBase, theme).toBeGreaterThan(4);
     }
   });
 

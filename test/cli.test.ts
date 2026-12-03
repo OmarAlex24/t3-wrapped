@@ -81,9 +81,20 @@ describe("CLI argument parsing", () => {
     });
   });
 
+  it("parses the dark theme, the 16:9 format, the social pack and the gallery frame", () => {
+    expect(parseCliOptions(["--theme", "signature-dark", "--format", "landscape", "--pack", "--frame"])).toMatchObject({
+      theme: "signature-dark",
+      format: "landscape",
+      pack: true,
+      frame: true,
+    });
+    expect(parseCliOptions([])).toMatchObject({ theme: "signature", format: "story", pack: false, frame: false });
+  });
+
   it("rejects invalid combinations and enum values", async () => {
     expect((await invoke(["--year", "2026", "--all-time"])).code).toBe(2);
     expect((await invoke(["--theme", "purple"])).code).toBe(2);
+    expect((await invoke(["--format", "banner"])).code).toBe(2);
     expect((await invoke(["--year", "99"])).code).toBe(2);
     expect((await invoke(["--tz", "Not/AZone"])).code).toBe(2);
   });
@@ -133,6 +144,7 @@ describe("CLI execution", () => {
     const help = await invoke(["--help"]);
     expect(help.code).toBe(0);
     expect(help.stdout).toContain("Usage: npx t3-wrapped");
+    for (const word of ["signature-dark", "landscape (16:9", "--pack", "--frame", "1200x900"]) expect(help.stdout).toContain(word);
 
     const version = await invoke(["--version"]);
     expect(version.code).toBe(0);
@@ -155,6 +167,56 @@ describe("CLI execution", () => {
     expect(data.profile.handle).toBe("octoshipper");
     expect(data.activity.runs).toBe(17_540);
     expect(data.power.tier).toBe("God Mode");
+  });
+
+  it("writes the four-card pack next to the card and frames both with --frame", async () => {
+    const calls: { kind: string; options: unknown }[] = [];
+    const { code, stdout, stderr, deps } = await invoke(["--demo", "--year", "2026", "--out", "out", "--theme", "signature-dark", "--format", "landscape", "--pack", "--frame"], {
+      renderCardPng: async (_data, options) => {
+        calls.push({ kind: "card", options });
+        return new Uint8Array([1]);
+      },
+      renderPackPngs: async (_data, options) => {
+        calls.push({ kind: "pack", options });
+        return [1, 2, 3, 4].map((n) => new Uint8Array([n]));
+      },
+    });
+    expect(code).toBe(0);
+    expect(stderr).toBe("");
+    const dir = join(deps.cwd!, "out");
+    for (const n of [1, 2, 3, 4]) {
+      const path = join(dir, `t3-wrapped-2026-pack-${n}.png`);
+      expect(readFileSync(path)).toEqual(Buffer.from([n]));
+      expect(stdout).toContain(path);
+    }
+    expect(stdout).toMatch(/Pack: .*t3-wrapped-2026-pack-1\.png/);
+    const expected = { theme: "signature-dark", format: "landscape", framed: true, showCost: true };
+    expect(calls).toEqual([
+      { kind: "card", options: expected },
+      { kind: "pack", options: expected },
+    ]);
+  });
+
+  it("writes no pack without --pack, and keeps the card when the pack fails", async () => {
+    let packed = false;
+    const plain = await invoke(["--demo", "--out", "out"], {
+      renderPackPngs: async () => {
+        packed = true;
+        return [];
+      },
+    });
+    expect(plain.code).toBe(0);
+    expect(packed).toBe(false);
+    expect(plain.stdout).not.toContain("Pack:");
+
+    const failed = await invoke(["--demo", "--year", "2026", "--out", "out", "--pack"], {
+      renderPackPngs: async () => {
+        throw new Error("boom");
+      },
+    });
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain("artifact failed — pack: boom");
+    expect(existsSync(join(failed.deps.cwd!, "out", "t3-wrapped-2026.png"))).toBe(true);
   });
 
   it("omits the terminal Agent ops section when the report has no ops block", () => {

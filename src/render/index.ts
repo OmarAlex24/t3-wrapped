@@ -22,6 +22,7 @@ export function ditherAvatar(rgba: Uint8Array | Uint8ClampedArray, width: number
 
 export { avatarDotPaths, resolveAvatar } from "./avatar";
 export { renderCardSvg, type CardSvgExtras } from "./card";
+export { PACK_TITLES, packTheme, renderPackSvgs } from "./pack";
 export { heatmapCells, markSvg } from "./svg";
 export { buildCardModel, costVisible, type CardModel } from "./model";
-export { THEMES, getTheme, type Theme } from "./themes";
+export { CARBON, PAPER, THEMES, getTheme, signaturePalette, type SignaturePalette, type Theme } from "./themes";

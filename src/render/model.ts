@@ -98,6 +98,20 @@ export interface OpsSummary {
   autonomy: AutonomySplit | null;
 }
 
+/**
+ * A precision micro-visualization for a spec cell, in data terms only. Every kind encodes a figure
+ * the cell's first detail segment already prints, so the mark never carries a number on its own.
+ */
+export type SpecMeter =
+  /** A share from 0 to 1, e.g. the cache hit rate or the shell pass rate. */
+  | { kind: "ratio"; value: number }
+  /** Proportional parts, the one the cell is about first: completed/cancelled/failed, added/deleted, mobile/desktop. */
+  | { kind: "split"; parts: number[] }
+  /** Activity per local hour of day, 24 entries, with the peak hour highlighted. */
+  | { kind: "hours"; values: number[]; peak: number }
+  /** A stretch of the year, as fractions 0..1 of it, e.g. the longest streak. */
+  | { kind: "span"; from: number; to: number };
+
 /** One cell of the signature card's six-cell spec grid. */
 export interface SpecCell {
   /** Stable id, never shown. */
@@ -108,6 +122,7 @@ export interface SpecCell {
   unit?: string;
   /** Detail segments, highest priority first: layouts drop from the end instead of shrinking. */
   sub: string[];
+  meter?: SpecMeter;
 }
 
 export interface LedgerRow {
@@ -154,6 +169,14 @@ export interface CardModel {
 }
 
 export const METRICS_SEPARATOR = "  ·  ";
+
+export interface ModelOptions extends Pick<CardOptions, "showCost"> {
+  /**
+   * Whether the layout prints the autonomy stamp in its header, as every signature layout does.
+   * The spec grid then leaves autonomy out instead of printing it twice. Defaults to true.
+   */
+  autonomyStamp?: boolean;
+}
 
 export function costVisible(data: WrappedData, options: Pick<CardOptions, "showCost">): boolean {
   return Boolean(options.showCost && data.cost && !data.privacy?.costHidden);
@@ -284,7 +307,7 @@ function linesLabel(git: GitSummary | null): string | null {
   return git.linesAdded > 0 ? `+${formatCompact(git.linesAdded)} lines` : `-${formatCompact(git.linesDeleted)} lines`;
 }
 
-export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "showCost">): CardModel {
+export function buildCardModel(data: WrappedData, options: ModelOptions): CardModel {
   const activity = data.activity ?? ({} as WrappedData["activity"]);
   const rhythm = data.rhythm ?? ({} as WrappedData["rhythm"]);
   const showCost = costVisible(data, options);
@@ -467,7 +490,11 @@ export function buildCardModel(data: WrappedData, options: Pick<CardOptions, "sh
     stack,
     bestMonth: { value: bestMonthName ?? DASH, sub: bestMonthSub },
     streak: { days: streakDays, range: streakRange(rhythm.longestStreak, streakDays) },
-    used: new Set([...ledger.map((row) => row.key), ...(gitMode ? ["commits"] : [])]),
+    used: new Set([
+      ...ledger.map((row) => row.key),
+      ...(gitMode ? ["commits"] : []),
+      ...(ops?.autonomy && options.autonomyStamp !== false ? ["autonomy"] : []),
+    ]),
   });
 
   return {
@@ -554,6 +581,54 @@ function share(part: number, whole: number): string {
   return formatPercent(whole > 0 ? part / whole : 0);
 }
 
+/** A pass rate rounded down, so a year with failures never prints `100%`. */
+export function formatPassRate(rate: number): string {
+  const percent = Math.max(0, Math.min(1, rate)) * 100;
+  return `${percent >= 100 ? 100 : Math.floor(percent)}%`;
+}
+
+/**
+ * Share of shell commands that did not fail, or null when the report cannot tell: reports made
+ * before failures were counted carry neither `shellFailed` nor any run statuses.
+ */
+export function shellPassRate(ops: OpsSummary | null): number | null {
+  if (!ops || ops.shellCommands <= 0 || (ops.shellFailed <= 0 && ops.completedRuns <= 0)) return null;
+  return Math.max(0, 1 - ops.shellFailed / ops.shellCommands);
+}
+
+/** Finished runs by outcome, or null without any run status in the report. */
+export function runOutcomes(ops: OpsSummary | null): { completed: number; cancelled: number; failed: number; finished: number; rate: number } | null {
+  if (!ops) return null;
+  const finished = ops.completedRuns + ops.cancelledRuns + ops.failedRuns;
+  if (ops.completedRuns <= 0 || finished <= 0) return null;
+  return { completed: ops.completedRuns, cancelled: ops.cancelledRuns, failed: ops.failedRuns, finished, rate: ops.completedRuns / finished };
+}
+
+/** `8 min` or `45s`. */
+export function formatRunLength(seconds: number): string {
+  return seconds >= 90 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds)}s`;
+}
+
+const DAY_MS = 86_400_000;
+
+function dayNumber(value: unknown): number | null {
+  if (typeof value !== "string" || !DATE.test(value)) return null;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(time) ? time / DAY_MS : null;
+}
+
+/** Where a date range sits in the report's heatmap year, as fractions of it; null when unknown. */
+function yearSpan(data: WrappedData, start: unknown, end: unknown): { from: number; to: number } | null {
+  const first = dayNumber(data.heatmap?.start) ?? dayNumber(data.period?.start);
+  const days = Array.isArray(data.heatmap?.levels) ? data.heatmap.levels.length : 0;
+  const a = dayNumber(start);
+  const b = dayNumber(end) ?? a;
+  if (first === null || days <= 0 || a === null || b === null || b < a) return null;
+  const from = Math.max(0, Math.min(1, (a - first) / days));
+  const to = Math.max(0, Math.min(1, (b + 1 - first) / days));
+  return to > from ? { from, to } : null;
+}
+
 /**
  * The six spec cells: agent ops first, then whatever this report really has, so no cell is ever
  * blank and no zero is printed as an achievement. Zeros appear only when nothing else exists.
@@ -590,37 +665,48 @@ function specCells(input: SpecInput): SpecCell[] {
     sub: keep(
       weeks >= 1 && `~${formatInt(weeks)} work ${weeks === 1 ? "week" : "weeks"}`,
       (ops?.peakParallelAgents ?? 0) > 1 && `${formatInt(ops?.peakParallelAgents ?? 0)}× parallel`,
-      avg > 0 && `${avg >= 90 ? `${Math.round(avg / 60)} min` : `${Math.round(avg)}s`} avg run`,
+      avg > 0 && `${formatRunLength(avg)} avg run`,
     ),
   });
+  const pass = shellPassRate(ops);
   add((ops?.shellCommands ?? 0) > 0, {
     key: "shell",
     label: "SHELL COMMANDS",
     value: formatCompact(ops?.shellCommands ?? 0),
+    meter: pass === null ? undefined : { kind: "ratio", value: pass },
     sub: keep(
+      pass !== null && `${formatPassRate(pass)} pass`,
       (ops?.fileEdits ?? 0) > 0 && `${formatCompact(ops?.fileEdits ?? 0)} edits`,
       (ops?.plansProposed ?? 0) > 0 && plural(ops?.plansProposed ?? 0, "plan", "plans"),
       (ops?.toolCalls ?? 0) > 0 && `${formatCompact(ops?.toolCalls ?? 0)} tool calls`,
     ),
   });
+  const cacheRate = Math.min(1, num(tokens?.cacheHitRate));
   add(num(tokens?.total) > 0, {
     key: "tokens",
     label: "TOKENS",
     value: formatCompact(num(tokens?.total)),
+    meter: input_ > 0 ? { kind: "ratio", value: cacheRate } : undefined,
     sub: showCost
-      ? keep(savings > 0 ? `${formatUsd(savings)} saved` : spend > 0 && `${formatUsd(spend)} value`, input_ > 0 && `${formatPercent(Math.min(1, num(tokens?.cacheHitRate)))} cache`)
-      : keep(input_ > 0 && `${formatPercent(Math.min(1, num(tokens?.cacheHitRate)))} cache hit`, output > 0 && `${formatCompact(output)} out`),
+      ? keep(savings > 0 ? `${formatUsd(savings)} saved` : spend > 0 && `${formatUsd(spend)} value`, input_ > 0 && `${formatPercent(cacheRate)} cache`)
+      : keep(input_ > 0 && `${formatPercent(cacheRate)} cache hit`, output > 0 && `${formatCompact(output)} out`),
   });
+  const streakSpan = yearSpan(data, rhythm?.longestStreak?.start, rhythm?.longestStreak?.end);
   add(input.streak.days > 0, {
     key: "streak",
     label: "STREAK",
     value: formatInt(input.streak.days),
     unit: "d",
+    meter: streakSpan ? { kind: "span", ...streakSpan } : undefined,
     sub: keep(input.streak.range, activeDays > 0 && plural(activeDays, "active day", "active days")),
   });
+  // Cell five: the single strongest figure this report has that the header and ledger do not
+  // already print. Autonomy leads only when the layout has no stamp to carry it.
+  const fifth: { has: boolean; cell: SpecCell }[] = [];
+  const offer = (has: boolean, cell: SpecCell) => fifth.push({ has, cell });
   const autonomy = ops?.autonomy;
   if (autonomy) {
-    add(true, {
+    offer(true, {
       key: "autonomy",
       label: "AUTONOMY",
       value: autonomy.label.toUpperCase(),
@@ -630,13 +716,79 @@ function specCells(input: SpecInput): SpecCell[] {
       ],
     });
   }
+  const outcomes = runOutcomes(ops);
+  const outcomeMeter: SpecMeter | undefined = outcomes ? { kind: "split", parts: [outcomes.completed, outcomes.cancelled, outcomes.failed] } : undefined;
+  const interrupts = ops?.interrupts ?? 0;
+  const questions = ops?.humanQuestions ?? 0;
+  offer((ops?.compactions ?? 0) > 0, {
+    key: "compactions",
+    label: "COMPACTIONS",
+    value: formatInt(ops?.compactions ?? 0),
+    meter: outcomeMeter,
+    sub: keep(
+      outcomes && `${formatPassRate(outcomes.rate)} runs ok`,
+      interrupts > 0 && plural(interrupts, "stop", "stops"),
+      questions > 0 && plural(questions, "question", "questions"),
+    ),
+  });
+  offer(outcomes !== null, {
+    key: "reliability",
+    label: "RELIABILITY",
+    value: formatPassRate(outcomes?.rate ?? 0),
+    meter: outcomeMeter,
+    sub: keep(
+      outcomes && `${formatCompact(outcomes.completed)} runs ok`,
+      interrupts > 0 && plural(interrupts, "stop", "stops"),
+      questions > 0 && plural(questions, "question", "questions"),
+    ),
+  });
+  const added = git?.linesAdded ?? 0;
+  const deleted = git?.linesDeleted ?? 0;
+  const linesCell: SpecCell = {
+    key: "lines",
+    label: "LINES CHANGED",
+    value: added > 0 ? `+${formatCompact(added)}` : `-${formatCompact(deleted)}`,
+    meter: added > 0 && deleted > 0 ? { kind: "split", parts: [added, deleted] } : undefined,
+    sub: keep(
+      added > 0 && deleted > 0
+        ? `-${formatCompact(deleted)} removed`
+        : added > 0
+          ? (added === 1 ? "line added" : "lines added")
+          : deleted === 1 ? "line removed" : "lines removed",
+      (git?.activeRepos ?? 0) > 0 && plural(git?.activeRepos ?? 0, "repo", "repos"),
+    ),
+  };
+  offer(added + deleted > 0, linesCell);
+  const mobile = ops?.mobileSessions ?? 0;
+  const desktop = ops?.desktopSessions ?? 0;
+  offer(mobile > 0, {
+    key: "mobile",
+    label: "MOBILE SESSIONS",
+    value: formatInt(mobile),
+    meter: desktop > 0 ? { kind: "split", parts: [mobile, desktop] } : undefined,
+    sub: keep(desktop > 0 && `${share(mobile, mobile + desktop)} of sessions`, desktop > 0 && `${formatInt(desktop)} desktop`),
+  });
+  const hourly = numbers(rhythm?.hours, 24);
+  const peakHour = rhythm?.peakHour;
+  const peakHourCell: SpecCell = {
+    key: "peakHour",
+    label: "PEAK HOUR",
+    value: String(peakHour?.label ?? DASH),
+    meter: hourly.some((value) => value > 0) && peakHour ? { kind: "hours", values: hourly, peak: Math.round(num(peakHour.hour)) % 24 } : undefined,
+    sub: keep(typeof peakHour?.persona === "string" && peakHour.persona),
+  };
+  const hasPeakHour = Boolean(peakHour && Number.isFinite(peakHour.hour) && peakHour.label);
+  offer(hasPeakHour, peakHourCell);
+  const pick = fifth.find((entry) => entry.has && !used.has(entry.cell.key));
+  if (pick) cells.push(pick);
+
   const marathon = ops?.marathonThreadRuns ?? 0;
   add(subagents > 0, {
     key: "subagents",
     label: "ORCHESTRATION",
     value: formatInt(subagents),
     sub: ops
-      ? keep(subagents === 1 ? "subagent" : "subagents", marathon > 1 && `${formatInt(marathon)}-run marathon`)
+      ? keep(subagents === 1 ? "subagent" : "subagents", marathon > 1 && `${formatInt(marathon)}-run marathon`, mobile > 0 && `${formatInt(mobile)} mobile`)
       : keep(subagents === 1 ? "subagent spawned" : "subagents spawned", checkpoints > 0 && plural(checkpoints, "checkpoint", "checkpoints")),
   });
 
@@ -648,18 +800,7 @@ function specCells(input: SpecInput): SpecCell[] {
     value: formatInt(git?.commits ?? 0),
     sub: keep((git?.activeRepos ?? 0) > 0 && plural(git?.activeRepos ?? 0, "repo", "repos"), linesLabel(git)),
   });
-  add(lines > 0, {
-    key: "lines",
-    label: "LINES CHANGED",
-    value: (git?.linesAdded ?? 0) > 0 ? `+${formatCompact(git?.linesAdded ?? 0)}` : `-${formatCompact(git?.linesDeleted ?? 0)}`,
-    sub: keep(
-      (git?.linesAdded ?? 0) > 0 && (git?.linesDeleted ?? 0) > 0
-        ? `-${formatCompact(git?.linesDeleted ?? 0)} removed`
-        : (git?.linesAdded ?? 0) > 0
-          ? (git?.linesAdded === 1 ? "line added" : "lines added")
-          : git?.linesDeleted === 1 ? "line removed" : "lines removed",
-    ),
-  });
+  add(lines > 0, linesCell);
   add(input.bestMonth.value !== DASH, { key: "bestMonth", label: "BEST MONTH", value: input.bestMonth.value, sub: [input.bestMonth.sub] });
   const weekdays = gitMode ? numbers(data.git?.weekdays, 7) : numbers(rhythm?.weekdays, 7);
   const peakDay = argmax(weekdays);
@@ -711,13 +852,7 @@ function specCells(input: SpecInput): SpecCell[] {
   });
   add(checkpoints > 0, { key: "checkpoints", label: "CHECKPOINTS", value: formatInt(checkpoints), sub: ["saved"] });
   add(prs > 0, { key: "prs", label: "PULL REQUESTS", value: formatInt(prs), sub: ["linked to threads"] });
-  const peakHour = rhythm?.peakHour;
-  add(Boolean(peakHour && Number.isFinite(peakHour.hour) && peakHour.label), {
-    key: "peakHour",
-    label: "PEAK HOUR",
-    value: String(peakHour?.label ?? DASH),
-    sub: keep(typeof peakHour?.persona === "string" && peakHour.persona),
-  });
+  add(hasPeakHour, peakHourCell);
   add(Boolean(git?.topRepo), { key: "topRepo", label: "TOP REPO", value: git?.topRepo?.name ?? DASH, sub: keep(git?.topRepo && plural(git.topRepo.commits, "commit", "commits")) });
   const current = num(rhythm?.currentStreak);
   add(current > 1 && current !== input.streak.days, { key: "currentStreak", label: "CURRENT STREAK", value: formatInt(current), unit: "d", sub: ["still going"] });
@@ -729,7 +864,10 @@ function specCells(input: SpecInput): SpecCell[] {
     sub: [dayUnit && busiest ? count(num(busiest.count), dayUnit) : "most active"],
   });
 
-  const chosen = cells.filter((entry) => entry.has && !used.has(entry.cell.key)).map((entry) => entry.cell);
+  const chosen: SpecCell[] = [];
+  for (const entry of cells) {
+    if (entry.has && !used.has(entry.cell.key) && !chosen.some((cell) => cell.key === entry.cell.key)) chosen.push(entry.cell);
+  }
   // Only a report with almost nothing in it gets here: honest zeros, never blanks.
   const empty: SpecCell[] = [
     { key: "streak", label: "STREAK", value: "0", unit: "d", sub: ["starts with your next run"] },
