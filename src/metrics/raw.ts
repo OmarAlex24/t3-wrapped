@@ -66,6 +66,8 @@ export interface RawOps {
   interrupts: number;
   humanQuestions: number;
   shellFailed: number;
+  /** True only when every contributing machine with shell commands counted failure status. */
+  shellFailedCounted: boolean;
   completedRuns: number;
   failedRuns: number;
   cancelledRuns: number;
@@ -137,6 +139,7 @@ export function emptyRawOps(): RawOps {
     interrupts: 0,
     humanQuestions: 0,
     shellFailed: 0,
+    shellFailedCounted: false,
     completedRuns: 0,
     failedRuns: 0,
     cancelledRuns: 0,
@@ -234,6 +237,9 @@ function mergeOps(a: RawOps | null, b: RawOps | null): RawOps | null {
   merged.interrupts += b.interrupts;
   merged.humanQuestions += b.humanQuestions;
   merged.shellFailed += b.shellFailed;
+  const aValid = a.shellFailedCounted || a.shellCommands === 0;
+  const bValid = b.shellFailedCounted || b.shellCommands === 0;
+  merged.shellFailedCounted = (a.shellFailedCounted || b.shellFailedCounted) && aValid && bValid;
   merged.completedRuns += b.completedRuns;
   merged.failedRuns += b.failedRuns;
   merged.cancelledRuns += b.cancelledRuns;

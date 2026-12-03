@@ -262,13 +262,19 @@ describe("share codec", () => {
     expect(decodeShare(encodeShare(data)).ops).toEqual(data.ops);
   });
 
-  it("treats zero telemetry as absent inside a non-empty extension tuple", () => {
-    const data = withoutOptionalOps(fixture());
-    data.ops!.completedRuns = 10;
-    data.ops!.shellFailed = 0;
-    const decoded = decodeShare(encodeShare(data));
-    expect(decoded.ops?.completedRuns).toBe(10);
-    expect(Object.hasOwn(decoded.ops ?? {}, "shellFailed")).toBe(false);
+  it("distinguishes counted zero shell failures from omitted shell failure counts in share links", () => {
+    const countedZero = withoutOptionalOps(fixture());
+    countedZero.ops!.completedRuns = 10;
+    countedZero.ops!.shellFailed = 0;
+    const decodedZero = decodeShare(encodeShare(countedZero));
+    expect(decodedZero.ops?.completedRuns).toBe(10);
+    expect(decodedZero.ops?.shellFailed).toBe(0);
+
+    const uncounted = withoutOptionalOps(fixture());
+    uncounted.ops!.completedRuns = 10;
+    const decodedUncounted = decodeShare(encodeShare(uncounted));
+    expect(decodedUncounted.ops?.completedRuns).toBe(10);
+    expect(Object.hasOwn(decodedUncounted.ops ?? {}, "shellFailed")).toBe(false);
   });
 
   it("rejects corrupt payloads", () => {

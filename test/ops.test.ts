@@ -335,13 +335,36 @@ describe("agent ops SQLite scanning", () => {
     db.close();
 
     const raw = await scanDataDir(dir, yearWindow());
-    expect(raw.warnings).toEqual([]);
+    expect(raw.warnings).toEqual([
+      "Skipped shell failure counts because orchestration_v2_projection_turn_items cannot count status through a covering index.",
+    ]);
     expect(raw.ops).toMatchObject({
       shellCommands: 1,
       compactions: 1,
       reasoningBlocks: 1,
       shellFailed: 0,
+      shellFailedCounted: false,
     });
+    const built = build(raw);
+    expect(Object.hasOwn(built.ops ?? {}, "shellFailed")).toBe(false);
+    expect(opsSummary(built)?.shellFailed).toBeNull();
+  });
+
+  it("preserves shellFailed: 0 when failure status was counted and zero commands failed", async () => {
+    const dir = tempDir();
+    const db = await createV2Database(dir);
+    insertProject(db, "p1", "atlas");
+    insertThread(db, "t1", "p1", "2026-01-01T00:00:00.000Z");
+    insertRun(db, "r1", "t1", "2026-01-01T00:00:00.000Z", { completedAt: "2026-01-01T00:01:00.000Z" });
+    insertTurnItem(db, "shell", "t1", "command_execution", "2026-01-01T00:00:00.000Z", "completed");
+    db.close();
+
+    const raw = await scanDataDir(dir, yearWindow());
+    expect(raw.warnings).toEqual([]);
+    expect(raw.ops).toMatchObject({ shellCommands: 1, shellFailed: 0, shellFailedCounted: true });
+    const built = build(raw);
+    expect(built.ops?.shellFailed).toBe(0);
+    expect(opsSummary(built)?.shellFailed).toBe(0);
   });
 
   it("keeps non-status turn-item counts when the status column itself is absent", async () => {
@@ -374,7 +397,10 @@ describe("agent ops SQLite scanning", () => {
       compactions: 1,
       humanQuestions: 1,
       shellFailed: 0,
+      shellFailedCounted: false,
     });
+    const built = build(raw);
+    expect(Object.hasOwn(built.ops ?? {}, "shellFailed")).toBe(false);
   });
 
   it("degrades cleanly when auth session or scheduled task tables or columns are missing", async () => {

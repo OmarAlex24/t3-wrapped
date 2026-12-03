@@ -622,8 +622,10 @@ function compactWrappedData(data: WrappedData): unknown {
         data.ops.autonomy.handsOffPct,
       ],
     ];
-    const extended = OPTIONAL_OPS_KEYS.map((key) => data.ops?.[key] ?? 0);
-    if (extended.some((value) => value > 0)) op.push(extended);
+    const extended = OPTIONAL_OPS_KEYS.map((key) =>
+      key === "shellFailed" ? (data.ops?.shellFailed ?? null) : (data.ops?.[key] ?? 0),
+    );
+    if (extended.some((value) => value !== null && value > 0) || data.ops.shellFailed === 0) op.push(extended);
     compact.op = op;
   }
   return compact;
@@ -805,6 +807,13 @@ function expandWrappedData(value: unknown): unknown {
     if (op.length === 13) {
       const extension = tuple(op[12], "op[12]", OPTIONAL_OPS_KEYS.length);
       for (const [index, key] of OPTIONAL_OPS_KEYS.entries()) {
+        if (key === "shellFailed") {
+          // Null means failure status was not counted; 0 is a real counted zero (100% pass).
+          if (extension[index] !== null) {
+            expandedOps[key] = nonNegativeNumber(extension[index], `op[12][${index}]`);
+          }
+          continue;
+        }
         const value = nonNegativeNumber(extension[index], `op[12][${index}]`);
         // Zero means unavailable/not counted and stays omitted, exactly as in the JSON contract.
         if (value > 0) expandedOps[key] = value;

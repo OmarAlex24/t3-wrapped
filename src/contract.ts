@@ -277,7 +277,10 @@ export interface WrappedOps {
   interrupts?: number;
   /** `user_input_request` turn items: times agents asked the user. */
   humanQuestions?: number;
-  /** `command_execution` turn items with `status = 'failed'`. */
+  /**
+   * `command_execution` turn items with `status = 'failed'`. Present (including `0`) only when
+   * failure status was counted through a covering index; omitted when uncounted.
+   */
   shellFailed?: number;
   /** Windowed runs with `status = 'completed'`. */
   completedRuns?: number;

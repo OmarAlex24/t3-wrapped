@@ -538,7 +538,7 @@ function buildOps(ops: RawOps | null): WrappedOps | null {
     reasoningBlocks: positiveCount(ops.reasoningBlocks),
     interrupts: positiveCount(ops.interrupts),
     humanQuestions: positiveCount(ops.humanQuestions),
-    shellFailed: positiveCount(ops.shellFailed),
+    shellFailed: ops.shellFailedCounted && ops.shellCommands > 0 ? Math.max(0, Math.round(ops.shellFailed)) : undefined,
     completedRuns: positiveCount(ops.completedRuns),
     failedRuns: positiveCount(ops.failedRuns),
     cancelledRuns: positiveCount(ops.cancelledRuns),

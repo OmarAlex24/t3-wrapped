@@ -82,7 +82,8 @@ export interface OpsSummary {
   reasoningBlocks: number;
   interrupts: number;
   humanQuestions: number;
-  shellFailed: number;
+  /** Null when shell failure status was not counted (e.g. older index or v1 report). */
+  shellFailed: number | null;
   completedRuns: number;
   failedRuns: number;
   cancelledRuns: number;
@@ -236,7 +237,10 @@ export function opsSummary(data: WrappedData): OpsSummary | null {
     reasoningBlocks: num(ops.reasoningBlocks),
     interrupts: num(ops.interrupts),
     humanQuestions: num(ops.humanQuestions),
-    shellFailed: num(ops.shellFailed),
+    shellFailed:
+      typeof ops.shellFailed === "number" && Number.isFinite(ops.shellFailed) && ops.shellFailed >= 0
+        ? ops.shellFailed
+        : null,
     completedRuns: num(ops.completedRuns),
     failedRuns: num(ops.failedRuns),
     cancelledRuns: num(ops.cancelledRuns),

@@ -395,7 +395,14 @@ function scanOpsTurnItems(
   ops.reasoningBlocks += Math.round(numberValue(row?.reasoning));
   ops.interrupts += Math.round(numberValue(row?.run_interrupt_request));
   ops.humanQuestions += Math.round(numberValue(row?.user_input_request));
-  if (includeShellFailed) ops.shellFailed += Math.round(numberValue(row?.shell_failed));
+  if (includeShellFailed) {
+    ops.shellFailed += Math.round(numberValue(row?.shell_failed));
+    ops.shellFailedCounted = true;
+  } else if (columns.has("status") && ops.shellCommands > 0) {
+    raw.warnings.push(
+      `Skipped shell failure counts because ${table} cannot count status through a covering index.`,
+    );
+  }
 }
 
 function scanOpsAuthSessions(db: DatabaseSync, window: ScanWindow, ops: ReturnType<typeof emptyRawOps>): void {

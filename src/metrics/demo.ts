@@ -268,6 +268,7 @@ export function buildDemoRaw(year: number, timezone = "America/Los_Angeles"): Ra
     interrupts: 693,
     humanQuestions: 1247,
     shellFailed: 3920,
+    shellFailedCounted: true,
     completedRuns: 16_981,
     failedRuns: 344,
     cancelledRuns: 215,
