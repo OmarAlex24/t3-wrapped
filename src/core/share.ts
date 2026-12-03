@@ -782,7 +782,9 @@ function expandWrappedData(value: unknown): unknown {
   }
   if (Object.hasOwn(compact, "op")) {
     const op = arrayValue(compact.op, "op");
-    if (op.length !== 12 && op.length !== 13) fail("op must have exactly 12 or 13 fields");
+    // Newer writers append fields. Read only the positions known here so a deployed site keeps
+    // accepting links from a newer CLI instead of rejecting the whole payload.
+    if (op.length < 12) fail("op must have at least 12 fields");
     const autonomy = tuple(op[11], "op[11]", 5);
     const expandedOps: Record<string, unknown> = {
       agentHours: op[0],
@@ -804,8 +806,11 @@ function expandWrappedData(value: unknown): unknown {
         handsOffPct: autonomy[4],
       },
     };
-    if (op.length === 13) {
-      const extension = tuple(op[12], "op[12]", OPTIONAL_OPS_KEYS.length);
+    if (op.length > 12) {
+      const extension = arrayValue(op[12], "op[12]");
+      if (extension.length < OPTIONAL_OPS_KEYS.length) {
+        fail(`op[12] must have at least ${OPTIONAL_OPS_KEYS.length} fields`);
+      }
       for (const [index, key] of OPTIONAL_OPS_KEYS.entries()) {
         if (key === "shellFailed") {
           // Null means failure status was not counted; 0 is a real counted zero (100% pass).

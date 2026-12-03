@@ -262,6 +262,29 @@ describe("share codec", () => {
     expect(decodeShare(encodeShare(data)).ops).toEqual(data.ops);
   });
 
+  it("ignores ops fields appended by a newer writer so older sites keep accepting its links", () => {
+    const data = withoutOptionalOps(fixture());
+    data.ops!.compactions = 11;
+    data.ops!.scheduledRuns = 122;
+    const compact = compactPayload(encodeShare(data));
+    const op = compact.op as unknown[];
+    (op[12] as unknown[]).push(7);
+    op.push([1, 2, 3]);
+    expect(decodeShare(compressedJsonPayload(compact)).ops).toEqual(data.ops);
+  });
+
+  it("rejects ops tuples shorter than the known fields", () => {
+    const data = withoutOptionalOps(fixture());
+    data.ops!.compactions = 11;
+    const compact = compactPayload(encodeShare(data));
+    const op = compact.op as unknown[];
+    const shortExtension = structuredClone(compact);
+    ((shortExtension.op as unknown[])[12] as unknown[]).pop();
+    expectWrappedError(() => decodeShare(compressedJsonPayload(shortExtension)), /op\[12\] must have at least 11/);
+    compact.op = op.slice(0, 11);
+    expectWrappedError(() => decodeShare(compressedJsonPayload(compact)), /op must have at least 12/);
+  });
+
   it("distinguishes counted zero shell failures from omitted shell failure counts in share links", () => {
     const countedZero = withoutOptionalOps(fixture());
     countedZero.ops!.completedRuns = 10;
