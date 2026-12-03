@@ -171,6 +171,17 @@ describe("signature card", () => {
     const nearPerfect = structuredClone(demo);
     nearPerfect.ops = { ...nearPerfect.ops!, shellCommands: 100_000, shellFailed: 1 };
     expect(buildCardModel(nearPerfect, { showCost: true }).specs[1]?.sub[0]).toBe("99% pass");
+    // Counted zero failures genuinely reads 100% pass; omitted shellFailed (e.g. older index)
+    // must NOT print a pass rate even when completedRuns is populated.
+    const perfect = structuredClone(demo);
+    perfect.ops = { ...perfect.ops!, shellCommands: 10, shellFailed: 0 };
+    expect(buildCardModel(perfect, { showCost: true }).specs[1]?.sub[0]).toBe("100% pass");
+    const uncounted = structuredClone(demo);
+    const { shellFailed: _omitted, ...opsWithoutShellFailed } = uncounted.ops!;
+    uncounted.ops = opsWithoutShellFailed;
+    const uncountedShell = buildCardModel(uncounted, { showCost: true }).specs.find((c) => c.key === "shell");
+    expect(uncountedShell?.sub.join(" ")).not.toMatch(/pass/);
+    expect(uncountedShell?.meter).toBeUndefined();
   });
 
   it("falls back cleanly on reports without the new fields: no pass rate, no zeros, no blanks", () => {

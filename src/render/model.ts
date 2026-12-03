@@ -588,11 +588,11 @@ export function formatPassRate(rate: number): string {
 }
 
 /**
- * Share of shell commands that did not fail, or null when the report cannot tell: reports made
- * before failures were counted carry neither `shellFailed` nor any run statuses.
+ * Share of shell commands that did not fail, or null when failure status was never counted
+ * (`shellFailed` omitted on older indexes, missing `status` columns, or pre-telemetry reports).
  */
 export function shellPassRate(ops: OpsSummary | null): number | null {
-  if (!ops || ops.shellCommands <= 0 || (ops.shellFailed <= 0 && ops.completedRuns <= 0)) return null;
+  if (!ops || ops.shellCommands <= 0 || ops.shellFailed === null) return null;
   return Math.max(0, 1 - ops.shellFailed / ops.shellCommands);
 }
 

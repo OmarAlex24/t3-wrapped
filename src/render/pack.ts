@@ -115,7 +115,7 @@ function panels(data: WrappedData, model: CardModel): Map<string, Panel> {
       meter: pass === null ? undefined : { kind: "ratio", value: pass },
       caption: pass === null ? undefined : `${formatPassRate(pass)} PASS`,
       rows: [
-        { label: "FAILED", value: ops.shellFailed > 0 ? formatCompact(ops.shellFailed) : "" },
+        { label: "FAILED", value: (ops.shellFailed ?? 0) > 0 ? formatCompact(ops.shellFailed ?? 0) : "" },
         { label: "FILE EDITS", value: ops.fileEdits > 0 ? formatCompact(ops.fileEdits) : "" },
         { label: "PLANS", value: ops.plansProposed > 0 ? formatInt(ops.plansProposed) : "" },
         { label: "TOOL CALLS", value: ops.toolCalls > 0 ? formatCompact(ops.toolCalls) : "" },
