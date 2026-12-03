@@ -911,6 +911,12 @@ body.standalone #root {
 .finale__card--square img {
   border-radius: 2cqw;
 }
+/* 16:9 in a 9:16 stage: the width is the limit, not the height. */
+.finale__card--landscape img {
+  width: 100%;
+  height: auto;
+  border-radius: 1.4cqw;
+}
 .finale__controls {
   display: flex;
   flex-wrap: wrap;
@@ -947,6 +953,16 @@ body.standalone #root {
   background: var(--text);
   color: var(--bg);
 }
+/* Five themes outgrow a phone-width stage: the group wraps instead of spilling off both edges. */
+.segmented--themes {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+  border-radius: 22px;
+}
+.segmented--themes button {
+  white-space: nowrap;
+}
 .swatch {
   width: 10px;
   height: 10px;
@@ -964,6 +980,9 @@ body.standalone #root {
 }
 .swatch--signature {
   background: #ff4d00;
+}
+.swatch--signature-dark {
+  background: conic-gradient(#ff4d00 0 25%, #0c0c0e 0);
 }
 .finale__foot {
   display: flex;
@@ -1056,66 +1075,66 @@ body.standalone #root {
   letter-spacing: -0.02em;
 }
 
-/* ------------------------------------------------------------------ signature theme */
+/* ------------------------------------------------------------- signature themes (datasheet) */
 
 /*
-  A printed datasheet: flat paper, ink rules, sharp corners and one signal orange. No gradients,
-  glows, blurs or shadows anywhere in this theme.
+  A printed datasheet, on paper (signature) or matte obsidian (signature-dark): flat sheets, ink
+  rules, sharp corners and one signal orange. No gradients, glows, blurs or shadows anywhere.
 */
-.story.theme-signature {
+.story.theme-datasheet {
   background: var(--surface);
 }
-.theme-signature :focus-visible {
+.theme-datasheet :focus-visible {
   outline-color: var(--text);
   border-radius: 0;
 }
 @media (min-width: 640px) and (min-height: 560px) {
-  .theme-signature .story__stage {
+  .theme-datasheet .story__stage {
     border-radius: 0;
     box-shadow: none;
     outline: 1.5px solid var(--text);
   }
 }
-.theme-signature .seg {
+.theme-datasheet .seg {
   height: 2px;
   border-radius: 0;
 }
 /* Tile slides set these inline; base slides chart like the card: ink bars, a signal-orange peak. */
-.theme-signature .slide {
+.theme-datasheet .slide {
   --mark: var(--text);
   --peak: var(--accent);
 }
-.theme-signature .slide--tile {
+.theme-datasheet .slide--tile {
   box-shadow: none;
 }
-.theme-signature .slide--tile:not(.slide--swarm) {
+.theme-datasheet .slide--tile:not(.slide--swarm) {
   border-top: 1.5px solid var(--text);
 }
-.theme-signature .slide .eyebrow {
+.theme-datasheet .slide .eyebrow {
   opacity: 1;
   color: var(--sub);
 }
-.theme-signature .hl--0 {
+.theme-datasheet .hl--0 {
   padding: 0;
   border-radius: 0;
   background: none;
   color: var(--accent);
 }
-.theme-signature .bars__bar {
+.theme-datasheet .bars__bar {
   border-radius: 0;
 }
-.theme-signature .bars__track {
+.theme-datasheet .bars__track {
   border-bottom: 1px solid var(--text);
 }
-.theme-signature .slide--swarm .bars__track {
+.theme-datasheet .slide--swarm .bars__track {
   border-bottom-color: var(--i3);
 }
-.theme-signature :is(.chip, .fact, .duo__item, .persona) {
+.theme-datasheet :is(.chip, .fact, .duo__item, .persona) {
   border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
   border-radius: 0;
   background: none;
 }
-.theme-signature .persona {
+.theme-datasheet .persona {
   color: currentColor;
   font-family: "JetBrains Mono", monospace;
   font-weight: 800;
@@ -1123,42 +1142,42 @@ body.standalone #root {
   text-transform: uppercase;
   letter-spacing: 0.12em;
 }
-.theme-signature :is(.meter__track, .meter__fill, .stackbar, .rank__bar, .rank__fill, .power-meter, .power-meter__fill) {
+.theme-datasheet :is(.meter__track, .meter__fill, .stackbar, .rank__bar, .rank__fill, .power-meter, .power-meter__fill) {
   border-radius: 0;
 }
-.theme-signature .meter__track,
-.theme-signature .rank__bar {
+.theme-datasheet .meter__track,
+.theme-datasheet .rank__bar {
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
-.theme-signature .stackbar {
+.theme-datasheet .stackbar {
   gap: 2px;
 }
-.theme-signature .dot {
+.theme-datasheet .dot {
   border-radius: 0;
   box-shadow: none;
 }
-.theme-signature .rank__fill {
+.theme-datasheet .rank__fill {
   box-shadow: none;
 }
-.theme-signature .delta--add {
+.theme-datasheet .delta--add {
   color: var(--text);
 }
-.theme-signature .delta--del {
+.theme-datasheet .delta--del {
   color: var(--muted);
 }
-.theme-signature .slide--power {
+.theme-datasheet .slide--power {
   background: var(--bg);
 }
-.theme-signature .score {
+.theme-datasheet .score {
   color: var(--text);
 }
-.theme-signature .power-meter {
+.theme-datasheet .power-meter {
   padding: 0;
   border: 0;
   height: 2.4cqw;
   background: color-mix(in srgb, var(--text) 10%, transparent);
 }
-.theme-signature .badge {
+.theme-datasheet .badge {
   border-radius: 0;
   background: none;
   color: var(--text);
@@ -1167,32 +1186,32 @@ body.standalone #root {
   font-weight: 800;
   letter-spacing: 0.12em;
 }
-.theme-signature .btn,
-.theme-signature .segmented,
-.theme-signature .segmented button,
-.theme-signature .story__back,
-.theme-signature .icon-btn {
+.theme-datasheet .btn,
+.theme-datasheet .segmented,
+.theme-datasheet .segmented button,
+.theme-datasheet .story__back,
+.theme-datasheet .icon-btn {
   border-radius: 0;
 }
-.theme-signature .btn--primary {
+.theme-datasheet .btn--primary {
   background: var(--text);
   color: var(--bg);
 }
-.theme-signature .btn--primary:hover {
+.theme-datasheet .btn--primary:hover {
   filter: none;
   background: var(--accent);
   color: var(--text);
 }
-.theme-signature .segmented {
+.theme-datasheet .segmented {
   border-width: 1px;
   background: var(--bg);
 }
-.theme-signature .finale__card img {
+.theme-datasheet .finale__card img {
   border-radius: 0;
   box-shadow: none;
   outline: 1px solid var(--border);
 }
-.theme-signature .slide--finale {
+.theme-datasheet .slide--finale {
   background: var(--surface);
 }
 .avatar--photo {

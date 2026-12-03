@@ -10,17 +10,25 @@
 
 export const WRAPPED_SCHEMA_VERSION = 1 as const;
 
-export const THEME_IDS = ["signature", "neon", "obsidian", "terminal"] as const;
+export const THEME_IDS = ["signature", "signature-dark", "neon", "obsidian", "terminal"] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 
-export const CARD_FORMATS = ["story", "square"] as const;
+export const CARD_FORMATS = ["story", "square", "landscape"] as const;
 export type CardFormat = (typeof CARD_FORMATS)[number];
 
-/** Pixel size of each card format. */
+/** Pixel size of each card format. `landscape` is 16:9, the shape X and Discord show uncropped in a feed. */
 export const CARD_SIZES = {
   story: { width: 1080, height: 1920 },
   square: { width: 1200, height: 1200 },
+  landscape: { width: 1600, height: 900 },
 } as const satisfies Record<CardFormat, { width: number; height: number }>;
+
+/**
+ * The social pack: four 4:3 cards, the shape both X's and Discord's 2×2 four-image grids show with
+ * the least cropping.
+ */
+export const PACK_SIZE = { width: 1200, height: 900 } as const;
+export const PACK_CARD_COUNT = 4;
 
 /** A calendar date in the report's timezone, formatted `YYYY-MM-DD`. */
 export type LocalDate = string;
@@ -370,6 +378,11 @@ export interface CardOptions {
   format: CardFormat;
   /** Ignored (treated as false) when `data.cost` is null. */
   showCost: boolean;
+  /**
+   * Sets the card on a gallery mat, inside the same pixel size, so the image keeps its shape and
+   * drops into a feed uncropped. Off by default.
+   */
+  framed?: boolean;
 }
 
 export const DEFAULT_CARD_OPTIONS: CardOptions = {

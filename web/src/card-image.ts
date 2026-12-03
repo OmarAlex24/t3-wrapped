@@ -31,7 +31,7 @@ export async function cardPngBlob(data: WrappedData, options: Partial<CardOption
 
 export function cardFileName(data: WrappedData, format: CardFormat): string {
   const period = data.period?.allTime ? "all-time" : String(data.period?.year ?? "wrapped");
-  return `t3-wrapped-${period}${format === "square" ? "-square" : ""}.png`;
+  return `t3-wrapped-${period}${format === "story" ? "" : `-${format}`}.png`;
 }
 
 export function downloadBlob(blob: Blob, name: string): void {

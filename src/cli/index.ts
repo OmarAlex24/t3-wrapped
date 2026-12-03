@@ -22,7 +22,7 @@ import { repositoryRootForCwd, scanGitRepositories } from "../git";
 import { buildWrapped } from "../metrics/build";
 import { buildDemoRaw } from "../metrics/demo";
 import type { RawAggregates } from "../metrics/raw";
-import { buildStoryHtml, loadAvatar, renderCardPng } from "../render/node";
+import { buildStoryHtml, loadAvatar, renderCardPng, renderPackPngs } from "../render/node";
 import { scanDataDirs, scanTranscripts, scanWorkspaceRoots } from "../scan";
 
 class CliError extends Error {
@@ -51,6 +51,8 @@ export interface CliOptions {
   noCost: boolean;
   privateMode: boolean;
   demo: boolean;
+  pack: boolean;
+  frame: boolean;
   outDir: string;
   shareUrl: boolean;
   open: boolean;
@@ -104,6 +106,8 @@ export function parseCliOptions(argv: string[], home = process.env.HOME ?? "~"):
         "no-cost": { type: "boolean", default: false },
         private: { type: "boolean", default: false },
         demo: { type: "boolean", default: false },
+        pack: { type: "boolean", default: false },
+        frame: { type: "boolean", default: false },
         out: { type: "string", default: "." },
         "share-url": { type: "boolean", default: false },
         open: { type: "boolean", default: false },
@@ -152,6 +156,8 @@ export function parseCliOptions(argv: string[], home = process.env.HOME ?? "~"):
     noCost: values["no-cost"] === true,
     privateMode: values.private === true,
     demo: values.demo === true,
+    pack: values.pack === true,
+    frame: values.frame === true,
     outDir: asString(values.out) ?? ".",
     shareUrl: values["share-url"] === true,
     open: values.open === true,
@@ -217,6 +223,7 @@ export interface CliDeps {
   scanGitRepositories?: typeof scanGitRepositories;
   repositoryRootForCwd?: typeof repositoryRootForCwd;
   renderCardPng?: typeof renderCardPng;
+  renderPackPngs?: typeof renderPackPngs;
   buildStoryHtml?: typeof buildStoryHtml;
   loadAvatar?: typeof loadAvatar;
   detectHandle?: (cwd: string) => string;
@@ -335,8 +342,13 @@ Options:
   --handle <name>     Handle shown on the card (otherwise detected locally)
   --avatar <source>   Avatar image path or github:<user> (the photo stays local and is
                       never included in share links or --json output)
-  --theme <name>      signature, neon, obsidian or terminal (default: signature)
-  --format <shape>    story or square (default: story)
+  --theme <name>      signature, signature-dark, neon, obsidian or terminal
+                      (default: signature)
+  --format <shape>    story (9:16), square (1:1) or landscape (16:9, for X and
+                      Discord feeds) (default: story)
+  --pack              Also write a 4-card social pack, 1200x900 each, sized for
+                      the 2x2 image grids on X and Discord
+  --frame             Set the card and pack on a gallery mat (same pixel size)
   --no-cost           Hide all cost figures
   --private           Redact project and repository names
   --demo              Deterministic showcase data, no T3 install needed
@@ -517,17 +529,29 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
     const artifactErrors: string[] = [];
     let pngWritten = false;
     let htmlWritten = false;
+    const cardOptions = { theme: options.theme, format: options.format, showCost: data.cost !== null, framed: options.frame };
     const renderPng = deps.renderCardPng ?? renderCardPng;
     try {
-      const png = await renderPng(data, {
-        theme: options.theme,
-        format: options.format,
-        showCost: data.cost !== null,
-      });
+      const png = await renderPng(data, cardOptions);
       writeFileSync(pngPath, png);
       pngWritten = true;
     } catch (error) {
       artifactErrors.push(`PNG: ${errorMessage(error)}`);
+    }
+
+    const packPaths: string[] = [];
+    if (options.pack) {
+      const renderPack = deps.renderPackPngs ?? renderPackPngs;
+      try {
+        const sheets = await renderPack(data, cardOptions);
+        sheets.forEach((png, i) => {
+          const path = join(outDir, `t3-wrapped-${suffix}-pack-${i + 1}.png`);
+          writeFileSync(path, png);
+          packPaths.push(path);
+        });
+      } catch (error) {
+        artifactErrors.push(`pack: ${errorMessage(error)}`);
+      }
     }
 
     const renderHtml = deps.buildStoryHtml ?? buildStoryHtml;
@@ -554,6 +578,7 @@ export async function run(argv: string[], deps: CliDeps = {}): Promise<number> {
     humanLine(`JSON: ${jsonPath}`);
     if (pngWritten) humanLine(`PNG:  ${pngPath}`);
     if (htmlWritten) humanLine(`HTML: ${htmlPath}`);
+    packPaths.forEach((path, i) => humanLine(`${i === 0 ? "Pack:" : "     "} ${path}`));
     if (shareUrl !== null) {
       if (options.json) errLine(`Share: ${shareUrl}`);
       else outLine(`Share: ${shareUrl}`);

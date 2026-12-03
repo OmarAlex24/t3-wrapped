@@ -1,10 +1,10 @@
-import { CARD_SIZES, DEFAULT_CARD_OPTIONS, type CardOptions, type WrappedData } from "../contract";
+import { CARD_FORMATS, CARD_SIZES, DEFAULT_CARD_OPTIONS, type CardFormat, type CardOptions, type WrappedData } from "../contract";
 import { avatarDotsSvg, resolveAvatar } from "./avatar";
 import { METRICS_SEPARATOR, buildCardModel, type StatTile } from "./model";
-import { signatureSquare, signatureStory } from "./signature";
+import { signatureLandscape, signatureSquare, signatureStory, type SigCtx } from "./signature";
 import { markFlatBody } from "./mark";
 import { CAP, SITE_HOST, fitted, heatmapCells, markSvg, r, text, type Box, type Ctx, type TextSpec } from "./svg";
-import { getTheme, type TileStyle } from "./themes";
+import { getTheme, signaturePalette, type Theme, type TileStyle } from "./themes";
 import { fitSegments, fitText } from "./text";
 
 const RADIUS = 28;
@@ -425,7 +425,7 @@ function powerTile(ctx: Ctx, box: Box): string {
       font: theme.display,
       maxWidth: box.w - pad * 2,
       maxSize: 52 * s,
-      minSize: 20 * s,
+      minSize: 14 * s,
       fill: theme.text,
       tracking: -0.02,
     }).svg,
@@ -622,29 +622,117 @@ function squareLayout(ctx: Ctx): string {
   return out.join("");
 }
 
+/** 1600×900: header across the top, the two big tiles and four small ones, then models and the year. */
+function landscapeLayout(ctx: Ctx): string {
+  const { theme } = ctx;
+  const M = 56;
+  const CW = 1600 - M * 2;
+  const gap = 20;
+  const out: string[] = [];
+  const headerW = 860;
+  out.push(header(ctx, { x: M, y: 32, w: headerW, h: 140 }, 140, 64));
+  // The strip the story prints under its tiles fills the header's right side here.
+  const stripSize = 20;
+  const stripW = CW - headerW - 40;
+  out.push(
+    fitted(fitSegments(ctx.model.metricsSegments, METRICS_SEPARATOR, "mono500", stripSize, stripW), {
+      x: M + CW,
+      y: 32 + 70 + (stripSize * CAP.mono500) / 2,
+      font: "mono500",
+      maxWidth: stripW,
+      maxSize: stripSize,
+      minSize: 13,
+      fill: theme.muted,
+      anchor: "end",
+    }).svg,
+  );
+  const r1 = { y: 192, h: 388 };
+  const runsW = 580;
+  const streakW = 420;
+  out.push(bigTile(ctx, { x: M, y: r1.y, w: runsW, h: r1.h }, theme.tiles[0], ctx.model.runs, (a) => monthBars(ctx, a, theme.tiles[0]), 110 * ctx.s));
+  out.push(
+    bigTile(ctx, { x: M + runsW + gap, y: r1.y, w: streakW, h: r1.h }, theme.tiles[1], ctx.model.streak, (a) => weekdayStrip(ctx, a, theme.tiles[1]), 150 * ctx.s),
+  );
+  const gx = M + runsW + streakW + gap * 2;
+  const cell = { w: (M + CW - gx - gap) / 2, h: (r1.h - gap) / 2 };
+  out.push(smallTile(ctx, { x: gx, y: r1.y, w: cell.w, h: cell.h }, theme.tiles[2], ctx.model.bestMonth, false));
+  out.push(smallTile(ctx, { x: gx + cell.w + gap, y: r1.y, w: cell.w, h: cell.h }, theme.tiles[3], ctx.model.orange, false));
+  out.push(smallTile(ctx, { x: gx, y: r1.y + cell.h + gap, w: cell.w, h: cell.h }, theme.tiles[4], ctx.model.cobalt, true));
+  out.push(powerTile(ctx, { x: gx + cell.w + gap, y: r1.y + cell.h + gap, w: cell.w, h: cell.h }));
+  const r2 = { y: r1.y + r1.h + gap, h: 206 };
+  out.push(modelsTile(ctx, { x: M, y: r2.y, w: runsW, h: r2.h }, true));
+  out.push(heatmapTile(ctx, { x: M + runsW + gap, y: r2.y, w: CW - runsW - gap, h: r2.h }));
+  out.push(footer(ctx, { x: M, y: 900 - 36 - 40, w: CW, h: 40 }));
+  return out.join("");
+}
+
 export interface CardSvgExtras {
   /** Extra CSS placed in a `<style>` element, e.g. `@font-face` rules for browser export. */
   css?: string;
 }
 
+/** The format to draw: anything unknown falls back to the story. */
+export function cardFormat(value: unknown): CardFormat {
+  return (CARD_FORMATS as readonly unknown[]).includes(value) ? (value as CardFormat) : "story";
+}
+
+/**
+ * Sets a drawn card on a gallery mat inside the same canvas, so the image keeps its pixel size and
+ * shape: a flat board, a hard offset shadow, a 1 px edge and corner registration marks. The card
+ * scales so the mat is 48 px on its short sides.
+ */
+export function matted(theme: Theme, width: number, height: number, body: string): string {
+  const margin = 48;
+  const k = Math.min((width - margin * 2) / width, (height - margin * 2) / height);
+  const w = width * k;
+  const h = height * k;
+  const x = (width - w) / 2;
+  const y = (height - h) / 2;
+  const { mat } = theme;
+  const lift = 10;
+  const markGap = 12;
+  const markLen = 22;
+  const marks: string[] = [];
+  for (const [cx, cy, dx, dy] of [
+    [x, y, -1, -1],
+    [x + w, y, 1, -1],
+    [x, y + h, -1, 1],
+    [x + w, y + h, 1, 1],
+  ] as const) {
+    // An L outside each corner: one stroke along each edge's extension, clear of the card.
+    marks.push(`M${r(cx + dx * markGap)} ${r(cy)}h${r(dx * markLen)}M${r(cx)} ${r(cy + dy * markGap)}v${r(dy * markLen)}`);
+  }
+  return (
+    `<rect width="${width}" height="${height}" fill="${mat.fill}"/>` +
+    `<rect x="${r(x + lift)}" y="${r(y + lift)}" width="${r(w)}" height="${r(h)}" fill="${mat.shadow}"/>` +
+    `<path d="${marks.join("")}" stroke="${mat.mark}" stroke-width="1" fill="none"/>` +
+    `<g transform="translate(${r(x)} ${r(y)}) scale(${r(k * 10000) / 10000})">${body}</g>` +
+    `<rect x="${r(x - 0.5)}" y="${r(y - 0.5)}" width="${r(w + 1)}" height="${r(h + 1)}" fill="none" stroke="${mat.edge}" stroke-width="1"/>`
+  );
+}
+
 export function renderCardSvg(data: WrappedData, options?: Partial<CardOptions>, extras: CardSvgExtras = {}): string {
   const opts: CardOptions = { ...DEFAULT_CARD_OPTIONS, ...options };
-  const format = opts.format === "square" ? "square" : "story";
+  const format = cardFormat(opts.format);
   const { width, height } = CARD_SIZES[format];
   const ctx: Ctx = {
     theme: getTheme(opts.theme),
     model: buildCardModel(data, opts),
     data,
-    s: format === "square" ? 0.8 : 1,
+    s: format === "story" ? 1 : 0.8,
     defs: [],
     ids: 0,
   };
-  const body =
-    ctx.theme.id === "signature"
-      ? format === "square"
-        ? signatureSquare(ctx)
-        : signatureStory(ctx)
-      : background(ctx, width, height) + (format === "square" ? squareLayout(ctx) : storyLayout(ctx));
+  const palette = signaturePalette(ctx.theme.id);
+  let body: string;
+  if (palette) {
+    const sig: SigCtx = Object.assign(ctx, { p: palette });
+    body = format === "square" ? signatureSquare(sig) : format === "landscape" ? signatureLandscape(sig) : signatureStory(sig);
+  } else {
+    const layout = format === "square" ? squareLayout : format === "landscape" ? landscapeLayout : storyLayout;
+    body = background(ctx, width, height) + layout(ctx);
+  }
+  if (opts.framed) body = matted(ctx.theme, width, height, body);
   const style = extras.css ? `<style>${extras.css}</style>` : "";
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
@@ -654,4 +742,3 @@ export function renderCardSvg(data: WrappedData, options?: Partial<CardOptions>,
     `</svg>`
   );
 }
-

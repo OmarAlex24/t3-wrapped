@@ -56,8 +56,8 @@ export function markBody(idPrefix = "twm"): string {
  * The mark in solid fills with no ids, for card footers and the paper card. Full colour by default;
  * `duo` draws it in two colours: the peeled corner is cut away and the flap takes the glyph's colour.
  */
-export function markFlatBody(duo?: { tile: string; glyph: string }): string {
-  const { tile, glyph, under, flap } = duo ? { ...duo, under: null, flap: duo.glyph } : MARK_COLORS;
+export function markFlatBody(duo?: { tile: string; glyph: string; under?: string | null; flap?: string }): string {
+  const { tile, glyph, under, flap } = duo ? { under: null, flap: duo.glyph, ...duo } : MARK_COLORS;
   return (
     `<path d="${MARK.flatTile}" fill="${tile}"/>` +
     (under ? `<path d="${MARK.flatUnder}" fill="${under}"/>` : "") +

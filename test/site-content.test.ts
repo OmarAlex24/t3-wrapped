@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { CARD_FORMATS, CARD_SIZES, THEME_IDS } from "../src/contract";
 import { formatTerminalSummary, parseCliOptions } from "../src/cli/index";
 import { loadAvatar } from "../src/render/node";
 import { markBody, markDocument, markFlatBody } from "../src/render/mark";
+import { CARBON } from "../src/render/themes";
 import { CLI_COMMAND, DEMO, DEMO_FILES, DEMO_STDOUT, FAQ, buildCommand, buildPrompt, sanitizeHandle } from "../web/src/site/content";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -111,6 +113,17 @@ describe("the landing page's command and prompt", () => {
   });
 });
 
+describe("the README's flags", () => {
+  it("name every theme and format the CLI accepts, the pack and the frame", () => {
+    const readme = read("README.md");
+    expect(readme).toContain(`\`--theme <${THEME_IDS.join("\\|")}>\``);
+    expect(readme).toContain(`\`--format <${CARD_FORMATS.join("\\|")}>\``);
+    for (const [format, { width, height }] of Object.entries(CARD_SIZES)) expect(readme, format).toContain(`${width}×${height}`);
+    expect(readme).toContain("| `--pack` |");
+    expect(readme).toContain("| `--frame` |");
+  });
+});
+
 describe("the site's structured data", () => {
   it("answers the same FAQ the page shows", () => {
     const json = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(read("web/index.html"))?.[1] ?? "";
@@ -137,7 +150,7 @@ describe("the mark's icon files", () => {
   });
 
   it("have a flat variant with no ids, gradients, filters or opacity for footers", () => {
-    for (const body of [markFlatBody(), markFlatBody({ tile: "#FAFAFA", glyph: "#09090B" })]) {
+    for (const body of [markFlatBody(), markFlatBody({ tile: "#FAFAFA", glyph: "#09090B" }), markFlatBody(CARBON.mark)]) {
       for (const banned of [" id=", "url(", "Gradient", "filter", "opacity", "clip"]) expect(body).not.toContain(banned);
     }
   });

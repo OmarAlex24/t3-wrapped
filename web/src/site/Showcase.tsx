@@ -1,5 +1,5 @@
 import { THEME_IDS } from "../../../src/contract";
-import { buildCardModel, getTheme, type Theme } from "../../../src/render/index";
+import { buildCardModel, getTheme, signaturePalette, type Theme } from "../../../src/render/index";
 import { cardDataUrl } from "../card-image";
 import { buildSlides } from "../story/slides";
 import { DEMO, previewShowsCost, type Preview, type PreviewMode } from "./content";
@@ -17,7 +17,7 @@ const ON_CARD = [
 ];
 
 const FILES = [
-  { name: "t3-wrapped-2026.png", what: "The card, 9:16 or 1:1" },
+  { name: "t3-wrapped-2026.png", what: "The card, 9:16, 1:1 or 16:9" },
   { name: "t3-wrapped-2026.html", what: "The story, works offline" },
   { name: "t3-wrapped-2026.json", what: "The summary behind both" },
 ];
@@ -42,9 +42,11 @@ function cardAlt(preview: Preview): string {
   return `Sample t3-wrapped card for @${model.handle} in the ${getTheme(preview.theme).name} theme: ${figures.join(", ")}, best month ${model.bestMonth.value}, ${model.tier}.`;
 }
 
-/** Three chips that tell the themes apart on a black page. Signature's ink would vanish there. */
+/** Three chips that tell the themes apart on a black page. A datasheet's own ink or paper would vanish there. */
 function swatch(theme: Theme): string[] {
-  return theme.id === "signature" ? [theme.bg, theme.powerAccent, theme.muted] : theme.series.slice(0, 3);
+  if (theme.id === "signature") return [theme.bg, theme.powerAccent, theme.muted];
+  if (theme.id === "signature-dark") return [theme.series[4], theme.powerAccent, theme.text];
+  return theme.series.slice(0, 3);
 }
 
 export function storyLength(mode: PreviewMode): number {
@@ -125,7 +127,7 @@ export function Showcase({ preview, onChange, onPlay }: ShowcaseProps) {
           </div>
         </div>
 
-        <figure className={`lp-card lp-card--${preview.theme}`}>
+        <figure className={`lp-card lp-card--${preview.theme}${signaturePalette(preview.theme) ? " lp-card--datasheet" : ""}`}>
           <img src={cardUrl(preview)} alt={cardAlt(preview)} width={1080} height={1920} decoding="sync" />
         </figure>
 
