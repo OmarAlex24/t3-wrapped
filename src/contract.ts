@@ -269,6 +269,31 @@ export interface WrappedOps {
   toolCalls: number;
   /** `web_search` turn items. */
   webSearches: number;
+  /** `compaction` turn items: context windows compacted. */
+  compactions?: number;
+  /** `reasoning` turn items. */
+  reasoningBlocks?: number;
+  /** `run_interrupt_request` turn items: mid-flight stops. */
+  interrupts?: number;
+  /** `user_input_request` turn items: times agents asked the user. */
+  humanQuestions?: number;
+  /**
+   * `command_execution` turn items with `status = 'failed'`. Present (including `0`) only when
+   * failure status was counted through a covering index; omitted when uncounted.
+   */
+  shellFailed?: number;
+  /** Windowed runs with `status = 'completed'`. */
+  completedRuns?: number;
+  /** Windowed runs with `status = 'failed'`. */
+  failedRuns?: number;
+  /** Windowed runs with `status = 'cancelled'` or `'interrupted'`. */
+  cancelledRuns?: number;
+  /** Auth sessions issued in the window for mobile clients. */
+  mobileSessions?: number;
+  /** Auth sessions issued in the window for desktop clients. */
+  desktopSessions?: number;
+  /** Scheduled-task run count for tasks whose latest run (or creation) is in the window. */
+  scheduledRuns?: number;
   plansProposed: number;
   /** Threads that ran in their own Git worktree. */
   worktrees: number;

@@ -78,6 +78,18 @@ export interface OpsSummary {
   fileEdits: number;
   toolCalls: number;
   webSearches: number;
+  compactions: number;
+  reasoningBlocks: number;
+  interrupts: number;
+  humanQuestions: number;
+  /** Null when shell failure status was not counted (e.g. older index or v1 report). */
+  shellFailed: number | null;
+  completedRuns: number;
+  failedRuns: number;
+  cancelledRuns: number;
+  mobileSessions: number;
+  desktopSessions: number;
+  scheduledRuns: number;
   plansProposed: number;
   worktrees: number;
   /** 0..1 */
@@ -221,6 +233,20 @@ export function opsSummary(data: WrappedData): OpsSummary | null {
     fileEdits: num(ops.fileEdits),
     toolCalls: num(ops.toolCalls),
     webSearches: num(ops.webSearches),
+    compactions: num(ops.compactions),
+    reasoningBlocks: num(ops.reasoningBlocks),
+    interrupts: num(ops.interrupts),
+    humanQuestions: num(ops.humanQuestions),
+    shellFailed:
+      typeof ops.shellFailed === "number" && Number.isFinite(ops.shellFailed) && ops.shellFailed >= 0
+        ? ops.shellFailed
+        : null,
+    completedRuns: num(ops.completedRuns),
+    failedRuns: num(ops.failedRuns),
+    cancelledRuns: num(ops.cancelledRuns),
+    mobileSessions: num(ops.mobileSessions),
+    desktopSessions: num(ops.desktopSessions),
+    scheduledRuns: num(ops.scheduledRuns),
     plansProposed: num(ops.plansProposed),
     worktrees: num(ops.worktrees),
     worktreeShare: Math.min(1, num(ops.worktreeShare)),

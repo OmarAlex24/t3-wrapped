@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { deflateSync } from "fflate";
+import { deflateSync, inflateSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import type { WrappedData } from "../src/contract";
@@ -23,6 +23,32 @@ function fixture(): WrappedData {
 
 function compressedJsonPayload(value: unknown): string {
   return Buffer.from(deflateSync(new TextEncoder().encode(JSON.stringify(value)))).toString("base64url");
+}
+
+function compactPayload(payload: string): Record<string, unknown> {
+  return JSON.parse(new TextDecoder().decode(inflateSync(Buffer.from(payload, "base64url")))) as Record<string, unknown>;
+}
+
+const OPTIONAL_OPS_KEYS = [
+  "compactions",
+  "reasoningBlocks",
+  "interrupts",
+  "humanQuestions",
+  "shellFailed",
+  "completedRuns",
+  "failedRuns",
+  "cancelledRuns",
+  "mobileSessions",
+  "desktopSessions",
+  "scheduledRuns",
+] as const;
+
+function withoutOptionalOps(data: WrappedData): WrappedData {
+  const copy = structuredClone(data);
+  if (copy.ops !== undefined) {
+    for (const key of OPTIONAL_OPS_KEYS) delete copy.ops[key];
+  }
+  return copy;
 }
 
 function expectWrappedError(fn: () => unknown, pattern?: RegExp | string): void {
@@ -143,6 +169,18 @@ describe("validateWrappedData", () => {
     fractional.ops!.peakParallelAgents = 3.5;
     expectWrappedError(() => validateWrappedData(fractional), /ops\.peakParallelAgents/);
 
+    const negativeCompaction = fixture();
+    negativeCompaction.ops!.compactions = -1;
+    expectWrappedError(() => validateWrappedData(negativeCompaction), /ops\.compactions/);
+
+    const fractionalQuestion = fixture();
+    fractionalQuestion.ops!.humanQuestions = 1.5;
+    expectWrappedError(() => validateWrappedData(fractionalQuestion), /ops\.humanQuestions/);
+
+    const negativeScheduled = fixture();
+    negativeScheduled.ops!.scheduledRuns = -1;
+    expectWrappedError(() => validateWrappedData(negativeScheduled), /ops\.scheduledRuns/);
+
     const escapeLabel = fixture();
     escapeLabel.ops!.autonomy.label = "\u001b[31mFAKE";
     expectWrappedError(() => validateWrappedData(escapeLabel), /ops\.autonomy\.label/);
@@ -187,6 +225,56 @@ describe("share codec", () => {
     const url = buildShareUrl(data);
     expect(url.length).toBeLessThan(2500);
     expect(decodeShare(url).ops).toEqual(data.ops);
+  });
+
+  it("decodes legacy 12-element ops tuples and omits the extension when every new count is zero", () => {
+    const data = withoutOptionalOps(fixture());
+    expect(data.ops).toBeDefined();
+    const payload = encodeShare(data);
+    const compact = compactPayload(payload);
+    expect(Array.isArray(compact.op)).toBe(true);
+    expect(compact.op).toHaveLength(12);
+    expect(decodeShare(payload).ops).toEqual(data.ops);
+
+    // A v1 writer only ever emitted those twelve fields. Recompressing that exact compact shape
+    // must decode to the same ops object rather than failing the tuple-length check.
+    const legacyPayload = compressedJsonPayload(compact);
+    expect(decodeShare(legacyPayload).ops).toEqual(data.ops);
+  });
+
+  it("stores the richer telemetry in positional order in the optional thirteenth ops field", () => {
+    const data = withoutOptionalOps(fixture());
+    data.ops!.compactions = 11;
+    data.ops!.reasoningBlocks = 22;
+    data.ops!.interrupts = 33;
+    data.ops!.humanQuestions = 44;
+    data.ops!.shellFailed = 55;
+    data.ops!.completedRuns = 66;
+    data.ops!.failedRuns = 77;
+    data.ops!.cancelledRuns = 88;
+    data.ops!.mobileSessions = 99;
+    data.ops!.desktopSessions = 111;
+    data.ops!.scheduledRuns = 122;
+    const compact = compactPayload(encodeShare(data));
+    const op = compact.op as unknown[];
+    expect(op).toHaveLength(13);
+    expect(op[12]).toEqual([11, 22, 33, 44, 55, 66, 77, 88, 99, 111, 122]);
+    expect(decodeShare(encodeShare(data)).ops).toEqual(data.ops);
+  });
+
+  it("distinguishes counted zero shell failures from omitted shell failure counts in share links", () => {
+    const countedZero = withoutOptionalOps(fixture());
+    countedZero.ops!.completedRuns = 10;
+    countedZero.ops!.shellFailed = 0;
+    const decodedZero = decodeShare(encodeShare(countedZero));
+    expect(decodedZero.ops?.completedRuns).toBe(10);
+    expect(decodedZero.ops?.shellFailed).toBe(0);
+
+    const uncounted = withoutOptionalOps(fixture());
+    uncounted.ops!.completedRuns = 10;
+    const decodedUncounted = decodeShare(encodeShare(uncounted));
+    expect(decodedUncounted.ops?.completedRuns).toBe(10);
+    expect(Object.hasOwn(decodedUncounted.ops ?? {}, "shellFailed")).toBe(false);
   });
 
   it("rejects corrupt payloads", () => {

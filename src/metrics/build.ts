@@ -526,8 +526,26 @@ function withMonthlyIntensity(rhythm: WrappedRhythm, sources: MonthSources): Wra
   return { ...rhythm, monthlyIntensity, intensityPeak };
 }
 
+function positiveCount(value: number): number | undefined {
+  const rounded = Math.round(value);
+  return rounded > 0 ? rounded : undefined;
+}
+
 function buildOps(ops: RawOps | null): WrappedOps | null {
   if (ops === null || ops.runCount <= 0) return null;
+  const telemetry = {
+    compactions: positiveCount(ops.compactions),
+    reasoningBlocks: positiveCount(ops.reasoningBlocks),
+    interrupts: positiveCount(ops.interrupts),
+    humanQuestions: positiveCount(ops.humanQuestions),
+    shellFailed: ops.shellFailedCounted && ops.shellCommands > 0 ? Math.max(0, Math.round(ops.shellFailed)) : undefined,
+    completedRuns: positiveCount(ops.completedRuns),
+    failedRuns: positiveCount(ops.failedRuns),
+    cancelledRuns: positiveCount(ops.cancelledRuns),
+    mobileSessions: positiveCount(ops.mobileSessions),
+    desktopSessions: positiveCount(ops.desktopSessions),
+    scheduledRuns: positiveCount(ops.scheduledRuns),
+  };
   return {
     agentHours: round1(ops.runSeconds / 3600),
     avgRunSeconds: Math.round(ops.runSeconds / ops.runCount),
@@ -536,6 +554,7 @@ function buildOps(ops: RawOps | null): WrappedOps | null {
     fileEdits: Math.round(ops.fileEdits),
     toolCalls: Math.round(ops.toolCalls),
     webSearches: Math.round(ops.webSearches),
+    ...Object.fromEntries(Object.entries(telemetry).filter(([, value]) => value !== undefined)),
     plansProposed: Math.round(ops.plansProposed),
     worktrees: Math.round(ops.worktrees),
     worktreeShare: ops.worktreeThreads === 0 ? 0 : round4(Math.max(0, Math.min(1, ops.worktrees / ops.worktreeThreads))),

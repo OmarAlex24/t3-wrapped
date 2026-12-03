@@ -15,6 +15,46 @@ CREATE TABLE orchestration_v2_projection_checkpoints (
       payload_json TEXT NOT NULL
     );
 
+CREATE TABLE auth_sessions (
+      session_id TEXT PRIMARY KEY,
+      subject TEXT NOT NULL,
+      scopes TEXT NOT NULL,
+      method TEXT NOT NULL,
+      client_label TEXT,
+      client_ip_address TEXT,
+      client_user_agent TEXT,
+      client_device_type TEXT NOT NULL DEFAULT 'unknown',
+      client_os TEXT,
+      client_browser TEXT,
+      issued_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      last_connected_at TEXT,
+      revoked_at TEXT
+    );
+
+CREATE TABLE scheduled_tasks (
+      task_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      enabled INTEGER NOT NULL,
+      schedule_json TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      thread_id TEXT,
+      workspace_strategy_json TEXT NOT NULL,
+      model_selection_json TEXT NOT NULL,
+      runtime_mode TEXT NOT NULL,
+      interaction_mode TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      creation_source TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      next_run_at TEXT,
+      last_run_at TEXT,
+      last_run_status TEXT NOT NULL,
+      last_run_error TEXT,
+      run_count INTEGER NOT NULL
+    );
+
 CREATE TABLE orchestration_v2_projection_messages (
       message_id TEXT PRIMARY KEY,
       thread_id TEXT NOT NULL,
@@ -169,6 +209,16 @@ CREATE TABLE projection_threads (
       updated_at TEXT NOT NULL,
       deleted_at TEXT
     , runtime_mode TEXT NOT NULL DEFAULT 'full-access', interaction_mode TEXT NOT NULL DEFAULT 'default', model_selection_json TEXT, archived_at TEXT, latest_user_message_at TEXT, pending_approval_count INTEGER NOT NULL DEFAULT 0, pending_user_input_count INTEGER NOT NULL DEFAULT 0, has_actionable_proposed_plan INTEGER NOT NULL DEFAULT 0, settled_override TEXT, settled_at TEXT, snoozed_until TEXT, snoozed_at TEXT, title_regeneration_request_id TEXT, title_regeneration_started_at TEXT, pinned_at TEXT, pin_order_key TEXT, linked_pull_request_json TEXT, unsettled_at TEXT, branch_pull_request_json TEXT, active_order_key TEXT, title_state_json TEXT, auto_settle_disabled_at TEXT);
+
+CREATE INDEX idx_auth_sessions_active
+    ON auth_sessions(revoked_at, expires_at, issued_at);
+
+CREATE INDEX idx_scheduled_tasks_due
+    ON scheduled_tasks(enabled, next_run_at)
+    WHERE enabled = 1 AND next_run_at IS NOT NULL;
+
+CREATE INDEX idx_scheduled_tasks_project
+    ON scheduled_tasks(project_id, updated_at);
 
 CREATE INDEX idx_projection_projects_updated_at
     ON projection_projects(updated_at);

@@ -125,8 +125,25 @@ function validateProviderShare(value: unknown, path: string) {
   };
 }
 
+const OPTIONAL_OPS_KEYS = [
+  "compactions",
+  "reasoningBlocks",
+  "interrupts",
+  "humanQuestions",
+  "shellFailed",
+  "completedRuns",
+  "failedRuns",
+  "cancelledRuns",
+  "mobileSessions",
+  "desktopSessions",
+  "scheduledRuns",
+] as const;
+
 function validateOps(value: unknown): void {
   const ops = record(value, "ops");
+  for (const key of OPTIONAL_OPS_KEYS) {
+    if (ops[key] !== undefined) nonNegativeNumber(ops[key], `ops.${key}`);
+  }
   for (const key of [
     "avgRunSeconds",
     "peakParallelAgents",
@@ -585,7 +602,7 @@ function compactWrappedData(data: WrappedData): unknown {
           ];
   }
   if (data.ops !== undefined) {
-    compact.op = [
+    const op: unknown[] = [
       data.ops.agentHours,
       data.ops.avgRunSeconds,
       data.ops.peakParallelAgents,
@@ -605,6 +622,11 @@ function compactWrappedData(data: WrappedData): unknown {
         data.ops.autonomy.handsOffPct,
       ],
     ];
+    const extended = OPTIONAL_OPS_KEYS.map((key) =>
+      key === "shellFailed" ? (data.ops?.shellFailed ?? null) : (data.ops?.[key] ?? 0),
+    );
+    if (extended.some((value) => value !== null && value > 0) || data.ops.shellFailed === 0) op.push(extended);
+    compact.op = op;
   }
   return compact;
 }
@@ -759,9 +781,10 @@ function expandWrappedData(value: unknown): unknown {
     }
   }
   if (Object.hasOwn(compact, "op")) {
-    const op = tuple(compact.op, "op", 12);
+    const op = arrayValue(compact.op, "op");
+    if (op.length !== 12 && op.length !== 13) fail("op must have exactly 12 or 13 fields");
     const autonomy = tuple(op[11], "op[11]", 5);
-    expanded.ops = {
+    const expandedOps: Record<string, unknown> = {
       agentHours: op[0],
       avgRunSeconds: op[1],
       peakParallelAgents: op[2],
@@ -781,6 +804,22 @@ function expandWrappedData(value: unknown): unknown {
         handsOffPct: autonomy[4],
       },
     };
+    if (op.length === 13) {
+      const extension = tuple(op[12], "op[12]", OPTIONAL_OPS_KEYS.length);
+      for (const [index, key] of OPTIONAL_OPS_KEYS.entries()) {
+        if (key === "shellFailed") {
+          // Null means failure status was not counted; 0 is a real counted zero (100% pass).
+          if (extension[index] !== null) {
+            expandedOps[key] = nonNegativeNumber(extension[index], `op[12][${index}]`);
+          }
+          continue;
+        }
+        const value = nonNegativeNumber(extension[index], `op[12][${index}]`);
+        // Zero means unavailable/not counted and stays omitted, exactly as in the JSON contract.
+        if (value > 0) expandedOps[key] = value;
+      }
+    }
+    expanded.ops = expandedOps;
   }
   if (Object.hasOwn(compact, "gi")) {
     if (compact.gi === null) {

@@ -5,14 +5,17 @@ import { autonomySummary, clampRunDurationSeconds, peakParallelAgents } from "..
 import { utcWindowForLocalDates } from "../src/core/time";
 import { buildWrapped } from "../src/metrics/build";
 import { emptyRawAggregates, emptyRawOps, mergeRaw } from "../src/metrics/raw";
+import { opsSummary } from "../src/render/model";
 import { scanDataDir } from "../src/scan";
 import {
   createLegacyDatabase,
   createV2Database,
+  insertAuthSession,
   insertLegacyThread,
   insertPlan,
   insertProject,
   insertRun,
+  insertScheduledTask,
   insertThread,
   insertTurnItem,
   tempDir,
@@ -215,14 +218,19 @@ describe("agent ops SQLite scanning", () => {
       completedAt: "2025-03-01T00:01:00.000Z",
     });
     insertTurnItem(db, "shell-1", "current", "command_execution");
-    insertTurnItem(db, "shell-2", "current", "command_execution");
+    insertTurnItem(db, "shell-2", "current", "command_execution", "2026-01-01T00:00:00.000Z", "failed");
     insertTurnItem(db, "edit", "current", "file_change");
     insertTurnItem(db, "tool", "current", "dynamic_tool");
     insertTurnItem(db, "web", "current", "web_search");
+    insertTurnItem(db, "compact-1", "current", "compaction");
+    insertTurnItem(db, "compact-2", "current", "compaction");
     insertTurnItem(db, "other", "current", "reasoning");
+    insertTurnItem(db, "interrupt", "current", "run_interrupt_request");
+    insertTurnItem(db, "question", "current", "user_input_request");
     insertTurnItem(db, "old-shell-1", "old", "command_execution");
     insertTurnItem(db, "old-shell-2", "old", "command_execution");
     insertTurnItem(db, "old-shell-3", "old", "command_execution");
+    insertTurnItem(db, "old-compact", "old", "compaction");
     insertPlan(db, "plan-current-1", "current");
     insertPlan(db, "plan-current-2", "current");
     insertPlan(db, "plan-old", "old");
@@ -235,6 +243,11 @@ describe("agent ops SQLite scanning", () => {
       fileEdits: 1,
       toolCalls: 1,
       webSearches: 1,
+      compactions: 2,
+      reasoningBlocks: 1,
+      interrupts: 1,
+      humanQuestions: 1,
+      shellFailed: 1,
       plansProposed: 2,
     });
 
@@ -245,7 +258,203 @@ describe("agent ops SQLite scanning", () => {
       fileEdits: 1,
       toolCalls: 1,
       webSearches: 1,
+      compactions: 3,
+      reasoningBlocks: 1,
+      interrupts: 1,
+      humanQuestions: 1,
+      shellFailed: 1,
       plansProposed: 3,
+    });
+  });
+
+  it("counts run outcomes, client sessions and scheduled runs without reading client metadata", async () => {
+    const dir = tempDir();
+    const db = await createV2Database(dir);
+    insertProject(db, "p1", "atlas");
+    insertThread(db, "t1", "p1", "2026-01-01T00:00:00.000Z");
+    insertRun(db, "done", "t1", "2026-02-01T00:00:00.000Z", { ordinal: 1, completedAt: "2026-02-01T00:01:00.000Z" });
+    insertRun(db, "failed", "t1", "2026-02-01T01:00:00.000Z", { ordinal: 2, completedAt: "2026-02-01T01:01:00.000Z", status: "failed" });
+    insertRun(db, "cancelled", "t1", "2026-02-01T02:00:00.000Z", { ordinal: 3, completedAt: "2026-02-01T02:01:00.000Z", status: "cancelled" });
+    insertRun(db, "interrupted", "t1", "2026-02-01T03:00:00.000Z", { ordinal: 4, completedAt: "2026-02-01T03:01:00.000Z", status: "interrupted" });
+    insertRun(db, "queued", "t1", "2026-02-01T04:00:00.000Z", { ordinal: 5, completedAt: null, status: "queued" });
+    insertAuthSession(db, "mobile-1", "mobile", "2026-02-01T05:00:00.000Z");
+    insertAuthSession(db, "mobile-2", "mobile", "2026-02-01T06:00:00.000Z");
+    insertAuthSession(db, "desktop-1", "desktop", "2026-02-01T07:00:00.000Z");
+    insertAuthSession(db, "tablet-ignored", "tablet", "2026-02-01T08:00:00.000Z");
+    insertAuthSession(db, "mobile-outside", "mobile", "2025-02-01T05:00:00.000Z");
+    insertScheduledTask(db, "latest-in-window", 3, "2025-01-01T00:00:00.000Z", "2026-02-01T09:00:00.000Z");
+    insertScheduledTask(db, "created-in-window", 2, "2026-02-01T10:00:00.000Z", null);
+    insertScheduledTask(db, "latest-outside", 7, "2026-02-01T11:00:00.000Z", "2025-02-01T09:00:00.000Z");
+    insertScheduledTask(db, "created-outside", 5, "2025-02-01T10:00:00.000Z", null);
+    db.close();
+
+    const raw = await scanDataDir(dir, yearWindow());
+    expect(raw.ops).toMatchObject({
+      runCount: 5,
+      completedRuns: 1,
+      failedRuns: 1,
+      cancelledRuns: 2,
+      mobileSessions: 2,
+      desktopSessions: 1,
+      scheduledRuns: 5,
+    });
+    const data = build(raw);
+    expect(data.ops).toMatchObject({
+      completedRuns: 1,
+      failedRuns: 1,
+      cancelledRuns: 2,
+      mobileSessions: 2,
+      desktopSessions: 1,
+      scheduledRuns: 5,
+    });
+    expect(opsSummary(data)).toMatchObject({
+      completedRuns: 1,
+      failedRuns: 1,
+      cancelledRuns: 2,
+      mobileSessions: 2,
+      desktopSessions: 1,
+      scheduledRuns: 5,
+    });
+    expect(JSON.stringify(data)).not.toMatch(/client_|user_agent|ip_address|secret task|secret prompt/);
+  });
+
+  it("falls back to all non-status turn-item counts on an older (thread_id, type) covering index", async () => {
+    const dir = tempDir();
+    const db = await createV2Database(dir);
+    insertProject(db, "p1", "atlas");
+    insertThread(db, "t1", "p1", "2026-01-01T00:00:00.000Z");
+    insertRun(db, "r1", "t1", "2026-01-01T00:00:00.000Z", { completedAt: "2026-01-01T00:01:00.000Z" });
+    insertTurnItem(db, "shell", "t1", "command_execution", "2026-01-01T00:00:00.000Z", "failed");
+    insertTurnItem(db, "compact", "t1", "compaction");
+    insertTurnItem(db, "reason", "t1", "reasoning");
+    db.exec(`
+      DROP INDEX orchestration_v2_projection_turn_items_thread_type_idx;
+      CREATE INDEX orchestration_v2_projection_turn_items_thread_type_idx
+        ON orchestration_v2_projection_turn_items(thread_id, type);
+    `);
+    db.close();
+
+    const raw = await scanDataDir(dir, yearWindow());
+    expect(raw.warnings).toEqual([
+      "Skipped shell failure counts because orchestration_v2_projection_turn_items cannot count status through a covering index.",
+    ]);
+    expect(raw.ops).toMatchObject({
+      shellCommands: 1,
+      compactions: 1,
+      reasoningBlocks: 1,
+      shellFailed: 0,
+      shellFailedCounted: false,
+    });
+    const built = build(raw);
+    expect(Object.hasOwn(built.ops ?? {}, "shellFailed")).toBe(false);
+    expect(opsSummary(built)?.shellFailed).toBeNull();
+  });
+
+  it("preserves shellFailed: 0 when failure status was counted and zero commands failed", async () => {
+    const dir = tempDir();
+    const db = await createV2Database(dir);
+    insertProject(db, "p1", "atlas");
+    insertThread(db, "t1", "p1", "2026-01-01T00:00:00.000Z");
+    insertRun(db, "r1", "t1", "2026-01-01T00:00:00.000Z", { completedAt: "2026-01-01T00:01:00.000Z" });
+    insertTurnItem(db, "shell", "t1", "command_execution", "2026-01-01T00:00:00.000Z", "completed");
+    db.close();
+
+    const raw = await scanDataDir(dir, yearWindow());
+    expect(raw.warnings).toEqual([]);
+    expect(raw.ops).toMatchObject({ shellCommands: 1, shellFailed: 0, shellFailedCounted: true });
+    const built = build(raw);
+    expect(built.ops?.shellFailed).toBe(0);
+    expect(opsSummary(built)?.shellFailed).toBe(0);
+  });
+
+  it("keeps non-status turn-item counts when the status column itself is absent", async () => {
+    const dir = tempDir();
+    const db = await createV2Database(dir);
+    insertProject(db, "p1", "atlas");
+    insertThread(db, "t1", "p1", "2026-01-01T00:00:00.000Z");
+    insertRun(db, "r1", "t1", "2026-01-01T00:00:00.000Z", { completedAt: "2026-01-01T00:01:00.000Z" });
+    db.exec(`
+      DROP TABLE orchestration_v2_projection_turn_items;
+      CREATE TABLE orchestration_v2_projection_turn_items (
+        turn_item_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX orchestration_v2_projection_turn_items_thread_type_idx
+        ON orchestration_v2_projection_turn_items(thread_id, type);
+      INSERT INTO orchestration_v2_projection_turn_items VALUES
+        ('shell', 't1', 'command_execution', '2026-01-01T00:00:00.000Z'),
+        ('compact', 't1', 'compaction', '2026-01-01T00:00:00.000Z'),
+        ('question', 't1', 'user_input_request', '2026-01-01T00:00:00.000Z');
+    `);
+    db.close();
+
+    const raw = await scanDataDir(dir, yearWindow());
+    expect(raw.warnings).toEqual([]);
+    expect(raw.ops).toMatchObject({
+      shellCommands: 1,
+      compactions: 1,
+      humanQuestions: 1,
+      shellFailed: 0,
+      shellFailedCounted: false,
+    });
+    const built = build(raw);
+    expect(Object.hasOwn(built.ops ?? {}, "shellFailed")).toBe(false);
+  });
+
+  it("degrades cleanly when auth session or scheduled task tables or columns are missing", async () => {
+    const missingTables = tempDir();
+    const db = await createV2Database(missingTables);
+    insertProject(db, "p1", "atlas");
+    insertThread(db, "t1", "p1", "2026-01-01T00:00:00.000Z");
+    insertRun(db, "r1", "t1", "2026-01-01T00:00:00.000Z", { completedAt: "2026-01-01T00:01:00.000Z" });
+    db.exec("DROP TABLE auth_sessions; DROP TABLE scheduled_tasks");
+    db.close();
+    const missing = await scanDataDir(missingTables, yearWindow());
+    expect(missing.warnings).toEqual([]);
+    expect(missing.ops).toMatchObject({ mobileSessions: 0, desktopSessions: 0, scheduledRuns: 0 });
+
+    const missingColumns = tempDir();
+    const partial = await createV2Database(missingColumns);
+    insertProject(partial, "p1", "atlas");
+    insertThread(partial, "t1", "p1", "2026-01-01T00:00:00.000Z");
+    insertRun(partial, "r1", "t1", "2026-01-01T00:00:00.000Z", { completedAt: "2026-01-01T00:01:00.000Z" });
+    partial.exec(`
+      DROP TABLE auth_sessions;
+      CREATE TABLE auth_sessions (session_id TEXT PRIMARY KEY);
+      DROP TABLE scheduled_tasks;
+      CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY);
+    `);
+    partial.close();
+    const partialRaw = await scanDataDir(missingColumns, yearWindow());
+    expect(partialRaw.warnings).toEqual([]);
+    expect(partialRaw.ops).toMatchObject({ mobileSessions: 0, desktopSessions: 0, scheduledRuns: 0 });
+  });
+
+  it("does not read a missing runs status column on reduced databases", async () => {
+    const dir = tempDir();
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(dir, "statev2.sqlite"));
+    db.exec(`
+      CREATE TABLE orchestration_v2_projection_runs (
+        run_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        requested_at TEXT NOT NULL,
+        completed_at TEXT
+      );
+      INSERT INTO orchestration_v2_projection_runs VALUES
+        ('r1', 't1', '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z');
+    `);
+    db.close();
+
+    const raw = await scanDataDir(dir, yearWindow());
+    expect(raw.warnings).toEqual([]);
+    expect(raw.ops).toMatchObject({
+      runCount: 1,
+      completedRuns: 0,
+      failedRuns: 0,
+      cancelledRuns: 0,
     });
   });
 
@@ -368,6 +577,17 @@ describe("agent ops merging", () => {
       fileEdits: 4,
       toolCalls: 3,
       webSearches: 2,
+      compactions: 3,
+      reasoningBlocks: 8,
+      interrupts: 1,
+      humanQuestions: 2,
+      shellFailed: 1,
+      completedRuns: 2,
+      failedRuns: 0,
+      cancelledRuns: 0,
+      mobileSessions: 1,
+      desktopSessions: 2,
+      scheduledRuns: 4,
       plansProposed: 1,
       worktrees: 3,
       worktreeThreads: 6,
@@ -383,6 +603,17 @@ describe("agent ops merging", () => {
       fileEdits: 5,
       toolCalls: 4,
       webSearches: 3,
+      compactions: 4,
+      reasoningBlocks: 9,
+      interrupts: 2,
+      humanQuestions: 3,
+      shellFailed: 2,
+      completedRuns: 1,
+      failedRuns: 1,
+      cancelledRuns: 1,
+      mobileSessions: 2,
+      desktopSessions: 3,
+      scheduledRuns: 5,
       plansProposed: 2,
       worktrees: 4,
       worktreeThreads: 8,
@@ -398,6 +629,17 @@ describe("agent ops merging", () => {
       fileEdits: 9,
       toolCalls: 7,
       webSearches: 5,
+      compactions: 7,
+      reasoningBlocks: 17,
+      interrupts: 3,
+      humanQuestions: 5,
+      shellFailed: 3,
+      completedRuns: 3,
+      failedRuns: 1,
+      cancelledRuns: 1,
+      mobileSessions: 3,
+      desktopSessions: 5,
+      scheduledRuns: 9,
       plansProposed: 3,
       worktrees: 7,
       worktreeThreads: 14,

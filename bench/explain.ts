@@ -1200,6 +1200,49 @@ function buildSuites(startIso: string, endIso: string): MetricSuite[] {
           mode: "get",
         },
         {
+          id: "13B3",
+          label: "All-time: richer telemetry COUNT(*) FILTER incl. shell failures [PRODUCTION SHAPE]",
+          note: "Single pass, O(1) memory. Requires a covering index carrying thread_id/type/status (or type/status unscoped).",
+          targetTable: "orchestration_v2_projection_turn_items",
+          sql: `
+            SELECT
+              COUNT(*) FILTER (WHERE type = 'command_execution') AS command_execution,
+              COUNT(*) FILTER (WHERE type = 'file_change') AS file_change,
+              COUNT(*) FILTER (WHERE type = 'dynamic_tool') AS dynamic_tool,
+              COUNT(*) FILTER (WHERE type = 'web_search') AS web_search,
+              COUNT(*) FILTER (WHERE type = 'compaction') AS compaction,
+              COUNT(*) FILTER (WHERE type = 'reasoning') AS reasoning,
+              COUNT(*) FILTER (WHERE type = 'run_interrupt_request') AS run_interrupt_request,
+              COUNT(*) FILTER (WHERE type = 'user_input_request') AS user_input_request,
+              COUNT(*) FILTER (WHERE type = 'command_execution' AND status = 'failed') AS shell_failed
+            FROM orchestration_v2_projection_turn_items
+            WHERE type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search', 'compaction', 'reasoning', 'run_interrupt_request', 'user_input_request')
+          `,
+          params: [],
+          mode: "get",
+        },
+        {
+          id: "13B4",
+          label: "All-time: richer telemetry COUNT(*) FILTER without shell failures [PRE088 FALLBACK]",
+          note: "Same single-pass shape minus the status filter; remains coverable by an older (thread_id, type) index.",
+          targetTable: "orchestration_v2_projection_turn_items",
+          sql: `
+            SELECT
+              COUNT(*) FILTER (WHERE type = 'command_execution') AS command_execution,
+              COUNT(*) FILTER (WHERE type = 'file_change') AS file_change,
+              COUNT(*) FILTER (WHERE type = 'dynamic_tool') AS dynamic_tool,
+              COUNT(*) FILTER (WHERE type = 'web_search') AS web_search,
+              COUNT(*) FILTER (WHERE type = 'compaction') AS compaction,
+              COUNT(*) FILTER (WHERE type = 'reasoning') AS reasoning,
+              COUNT(*) FILTER (WHERE type = 'run_interrupt_request') AS run_interrupt_request,
+              COUNT(*) FILTER (WHERE type = 'user_input_request') AS user_input_request
+            FROM orchestration_v2_projection_turn_items
+            WHERE type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search', 'compaction', 'reasoning', 'run_interrupt_request', 'user_input_request')
+          `,
+          params: [],
+          mode: "get",
+        },
+        {
           id: "13C",
           label: "All-time: 4x per-type COUNT(*) WHERE type = ?",
           note: "Scans thread_type_idx 4 times without ANALYZE; fast seek on (type,status) index.",
@@ -1266,6 +1309,59 @@ function buildSuites(startIso: string, endIso: string): MetricSuite[] {
               WHERE ${timeWhereRuns}
             )
               AND type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search')
+          `,
+          params: win,
+          mode: "get",
+        },
+        {
+          id: "13E3",
+          label: "Yearly: richer telemetry COUNT(*) FILTER incl. shell failures [PRODUCTION SHAPE]",
+          note: "Single pass over covering (thread_id, type, status); no GROUP BY sorter and no payload/table access.",
+          targetTable: "orchestration_v2_projection_turn_items",
+          sql: `
+            SELECT
+              COUNT(*) FILTER (WHERE type = 'command_execution') AS command_execution,
+              COUNT(*) FILTER (WHERE type = 'file_change') AS file_change,
+              COUNT(*) FILTER (WHERE type = 'dynamic_tool') AS dynamic_tool,
+              COUNT(*) FILTER (WHERE type = 'web_search') AS web_search,
+              COUNT(*) FILTER (WHERE type = 'compaction') AS compaction,
+              COUNT(*) FILTER (WHERE type = 'reasoning') AS reasoning,
+              COUNT(*) FILTER (WHERE type = 'run_interrupt_request') AS run_interrupt_request,
+              COUNT(*) FILTER (WHERE type = 'user_input_request') AS user_input_request,
+              COUNT(*) FILTER (WHERE type = 'command_execution' AND status = 'failed') AS shell_failed
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id IN (
+              SELECT thread_id
+              FROM orchestration_v2_projection_runs
+              WHERE ${timeWhereRuns}
+            )
+              AND type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search', 'compaction', 'reasoning', 'run_interrupt_request', 'user_input_request')
+          `,
+          params: win,
+          mode: "get",
+        },
+        {
+          id: "13E4",
+          label: "Yearly: richer telemetry COUNT(*) FILTER without shell failures [PRE088 FALLBACK]",
+          note: "Production fallback for older (thread_id, type) covering indexes: all type counts survive; shellFailed degrades to absent/zero.",
+          targetTable: "orchestration_v2_projection_turn_items",
+          sql: `
+            SELECT
+              COUNT(*) FILTER (WHERE type = 'command_execution') AS command_execution,
+              COUNT(*) FILTER (WHERE type = 'file_change') AS file_change,
+              COUNT(*) FILTER (WHERE type = 'dynamic_tool') AS dynamic_tool,
+              COUNT(*) FILTER (WHERE type = 'web_search') AS web_search,
+              COUNT(*) FILTER (WHERE type = 'compaction') AS compaction,
+              COUNT(*) FILTER (WHERE type = 'reasoning') AS reasoning,
+              COUNT(*) FILTER (WHERE type = 'run_interrupt_request') AS run_interrupt_request,
+              COUNT(*) FILTER (WHERE type = 'user_input_request') AS user_input_request
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id IN (
+              SELECT thread_id
+              FROM orchestration_v2_projection_runs
+              WHERE ${timeWhereRuns}
+            )
+              AND type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search', 'compaction', 'reasoning', 'run_interrupt_request', 'user_input_request')
           `,
           params: win,
           mode: "get",

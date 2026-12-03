@@ -177,6 +177,9 @@ const TURN_ITEMS_088_INDEX_NAME = "orchestration_v2_projection_turn_items_thread
 const TURN_ITEMS_088_INDEX_SQL = `CREATE INDEX orchestration_v2_projection_turn_items_thread_type_idx
     ON orchestration_v2_projection_turn_items(thread_id, type, status)`;
 
+const TURN_ITEMS_PRE088_INDEX_SQL = `CREATE INDEX orchestration_v2_projection_turn_items_thread_type_idx
+    ON orchestration_v2_projection_turn_items(thread_id, type)`;
+
 const TURN_ITEMS_TYPE_STATUS_INDEX_SQL = `CREATE INDEX orchestration_v2_turn_item_type_status_idx
     ON orchestration_v2_projection_turn_items(type, status)`;
 
@@ -348,6 +351,10 @@ export const OPS_TURN_ITEM_TYPES = [
   "file_change",
   "dynamic_tool",
   "web_search",
+  "compaction",
+  "reasoning",
+  "run_interrupt_request",
+  "user_input_request",
 ] as const;
 
 interface TurnItemTypeSpec {
@@ -362,6 +369,8 @@ const TURN_ITEM_TYPES: readonly TurnItemTypeSpec[] = [
   { type: "dynamic_tool", weight: 220, overflowProb: 0.9, sizeFactor: 1.25 },
   { type: "reasoning", weight: 200, overflowProb: 0.25, sizeFactor: 0.7 },
   { type: "file_change", weight: 120, overflowProb: 0.82, sizeFactor: 0.95 },
+  { type: "compaction", weight: 18, overflowProb: 0.3, sizeFactor: 0.7 },
+  { type: "user_input_request", weight: 12, overflowProb: 0.05, sizeFactor: 0.4 },
   { type: "user_message", weight: 60, overflowProb: 0.18, sizeFactor: 0.75 },
   { type: "assistant_message", weight: 60, overflowProb: 0.28, sizeFactor: 0.8 },
   { type: "web_search", weight: 20, overflowProb: 0.85, sizeFactor: 1.0 },
@@ -526,6 +535,11 @@ interface OpsTurnItemCounts {
   file_change: number;
   dynamic_tool: number;
   web_search: number;
+  compaction: number;
+  reasoning: number;
+  run_interrupt_request: number;
+  user_input_request: number;
+  shell_failed: number;
   totalTracked: number;
   allTypesTotal: number;
 }
@@ -536,22 +550,23 @@ function makeOpsTurnItemCounts(): OpsTurnItemCounts {
     file_change: 0,
     dynamic_tool: 0,
     web_search: 0,
+    compaction: 0,
+    reasoning: 0,
+    run_interrupt_request: 0,
+    user_input_request: 0,
+    shell_failed: 0,
     totalTracked: 0,
     allTypesTotal: 0,
   };
 }
 
-function addTurnItemCount(c: OpsTurnItemCounts, type: string): void {
+function addTurnItemCount(c: OpsTurnItemCounts, type: string, status = ""): void {
   c.allTypesTotal += 1;
-  if (
-    type === "command_execution" ||
-    type === "file_change" ||
-    type === "dynamic_tool" ||
-    type === "web_search"
-  ) {
-    c[type] += 1;
+  if ((OPS_TURN_ITEM_TYPES as readonly string[]).includes(type)) {
+    c[type as (typeof OPS_TURN_ITEM_TYPES)[number]] += 1;
     c.totalTracked += 1;
   }
+  if (type === "command_execution" && status === "failed") c.shell_failed += 1;
 }
 
 interface YearTruth {
@@ -589,6 +604,9 @@ interface YearTruth {
   };
   activeDaysUtc: number;
   activeProjects: number;
+  mobileSessions: number;
+  desktopSessions: number;
+  scheduledRuns: number;
   ops: {
     runsWithDuration: number;
     clampedDurationTotalSec: number;
@@ -596,6 +614,8 @@ interface YearTruth {
     peakParallelAgents: number;
     marathonThreadRuns: number;
     activeRunThreads: number;
+    runsFailed: number;
+    runsCancelledOrInterrupted: number;
     turnItemsExactByUpdatedAt: OpsTurnItemCounts;
     turnItemsByRunThreads: OpsTurnItemCounts;
     turnItemsByCreatedThreads: OpsTurnItemCounts;
@@ -651,6 +671,9 @@ function makeYearTruth(): MutableYearTruth {
     },
     activeDaysUtc: 0,
     activeProjects: 0,
+    mobileSessions: 0,
+    desktopSessions: 0,
+    scheduledRuns: 0,
     ops: {
       runsWithDuration: 0,
       clampedDurationTotalSec: 0,
@@ -658,6 +681,8 @@ function makeYearTruth(): MutableYearTruth {
       peakParallelAgents: 0,
       marathonThreadRuns: 0,
       activeRunThreads: 0,
+      runsFailed: 0,
+      runsCancelledOrInterrupted: 0,
       turnItemsExactByUpdatedAt: makeOpsTurnItemCounts(),
       turnItemsByRunThreads: makeOpsTurnItemCounts(),
       turnItemsByCreatedThreads: makeOpsTurnItemCounts(),
@@ -761,7 +786,13 @@ function main(): void {
   for (const stmt of [...baseIndexStatements, ...EXTRA_INDEX_STATEMENTS]) {
     const name = extractCreateObjectName(stmt);
     if (name === TURN_ITEMS_088_INDEX_NAME) {
-      if (args.indexVariant === "pre088") continue;
+      if (args.indexVariant === "pre088") {
+        if (!seenIndexes.has(TURN_ITEMS_088_INDEX_NAME)) {
+          indexStatements.push(TURN_ITEMS_PRE088_INDEX_SQL);
+          seenIndexes.add(TURN_ITEMS_088_INDEX_NAME);
+        }
+        continue;
+      }
       if (args.indexVariant === "type-status") {
         if (!seenIndexes.has("orchestration_v2_turn_item_type_status_idx")) {
           seenIndexes.add("orchestration_v2_turn_item_type_status_idx");
@@ -798,6 +829,8 @@ function main(): void {
     args.turnItemsOverride ?? Math.max(500, Math.round(1_200_000 * args.scale));
   const targetPlans = args.plansOverride ?? Math.max(20, Math.round(18_000 * args.scale));
   const targetPrRows = Math.max(10, Math.round(6_000 * args.scale));
+  const targetAuthSessions = Math.max(20, Math.round(1_200 * args.scale));
+  const targetScheduledTasks = Math.max(5, Math.round(240 * args.scale));
   const numProjects = PROJECT_NAMES.length;
 
   const truthByYear: Record<string, MutableYearTruth> = {
@@ -1108,11 +1141,14 @@ function main(): void {
       if (statusRoll < 0.92) {
         status = "completed";
         completedAt = new Date(compMs).toISOString();
-      } else if (statusRoll < 0.95) {
+      } else if (statusRoll < 0.945) {
         status = "cancelled";
         completedAt = new Date(compMs).toISOString();
         hasStartedAt = rng() < 0.7;
-      } else if (statusRoll < 0.975) {
+      } else if (statusRoll < 0.96) {
+        status = "interrupted";
+        completedAt = new Date(compMs).toISOString();
+      } else if (statusRoll < 0.977) {
         status = "failed";
         completedAt = new Date(compMs).toISOString();
       } else if (statusRoll < 0.99) {
@@ -1186,6 +1222,8 @@ function main(): void {
       for (const tr of getTruths(requestedAt)) {
         tr.runs += 1;
         if (status === "completed") tr.runsCompleted += 1;
+        if (status === "failed") tr.ops.runsFailed += 1;
+        if (status === "cancelled" || status === "interrupted") tr.ops.runsCancelledOrInterrupted += 1;
         inc(tr.runsByProvider, spec.provider);
         inc(tr.runsByModel, spec.model);
         inc(tr.runsByProject, thread.projectId);
@@ -1566,24 +1604,24 @@ function main(): void {
 
       // Exact updated_at truth
       for (const tr of getTruths(updatedAt)) {
-        addTurnItemCount(tr.ops.turnItemsExactByUpdatedAt, type);
+        addTurnItemCount(tr.ops.turnItemsExactByUpdatedAt, type, status);
       }
       // Scoped by thread_id IN (threads with a run in year)
-      addTurnItemCount(truthByYear["allTime"]!.ops.turnItemsByRunThreads, type);
-      if (thread.runYearsMask & 1) addTurnItemCount(truthByYear["2024"]!.ops.turnItemsByRunThreads, type);
-      if (thread.runYearsMask & 2) addTurnItemCount(truthByYear["2025"]!.ops.turnItemsByRunThreads, type);
-      if (thread.runYearsMask & 4) addTurnItemCount(truthByYear["2026"]!.ops.turnItemsByRunThreads, type);
+      addTurnItemCount(truthByYear["allTime"]!.ops.turnItemsByRunThreads, type, status);
+      if (thread.runYearsMask & 1) addTurnItemCount(truthByYear["2024"]!.ops.turnItemsByRunThreads, type, status);
+      if (thread.runYearsMask & 2) addTurnItemCount(truthByYear["2025"]!.ops.turnItemsByRunThreads, type, status);
+      if (thread.runYearsMask & 4) addTurnItemCount(truthByYear["2026"]!.ops.turnItemsByRunThreads, type, status);
 
       // Scoped by thread_id IN (threads created in year)
-      addTurnItemCount(truthByYear["allTime"]!.ops.turnItemsByCreatedThreads, type);
+      addTurnItemCount(truthByYear["allTime"]!.ops.turnItemsByCreatedThreads, type, status);
       const createdYt = truthByYear[String(thread.createdYear)];
-      if (createdYt) addTurnItemCount(createdYt.ops.turnItemsByCreatedThreads, type);
+      if (createdYt) addTurnItemCount(createdYt.ops.turnItemsByCreatedThreads, type, status);
 
       // Scoped by run_id IN (runs in year)
       if (runYear !== null) {
-        addTurnItemCount(truthByYear["allTime"]!.ops.turnItemsByRunId, type);
+        addTurnItemCount(truthByYear["allTime"]!.ops.turnItemsByRunId, type, status);
         const runYt = truthByYear[String(runYear)];
-        if (runYt) addTurnItemCount(runYt.ops.turnItemsByRunId, type);
+        if (runYt) addTurnItemCount(runYt.ops.turnItemsByRunId, type, status);
       }
     }
 
@@ -1690,6 +1728,64 @@ function main(): void {
   }
   db.exec("COMMIT");
 
+  // 7. Insert auth sessions and scheduled tasks. Only aggregate device/run counts are benchmark inputs;
+  // client metadata and prompts exist solely to match the real schema shape.
+  const insertAuthSession = db.prepare(`
+    INSERT INTO auth_sessions (
+      session_id, subject, scopes, method, client_label, client_ip_address, client_user_agent,
+      client_device_type, client_os, client_browser, issued_at, expires_at, last_connected_at, revoked_at
+    ) VALUES (?, 'subject', '[]', 'password', NULL, NULL, NULL, ?, NULL, NULL, ?, ?, NULL, NULL)
+  `);
+  let totalAuthSessions = 0;
+  db.exec("BEGIN");
+  for (let i = 0; i < targetAuthSessions; i++) {
+    const issuedMs = pickYearTimestampMs();
+    const issuedAt = new Date(issuedMs).toISOString();
+    const expiresAt = new Date(issuedMs + 30 * 86_400_000).toISOString();
+    const roll = rng();
+    const deviceType = roll < 0.24 ? "mobile" : roll < 0.88 ? "desktop" : roll < 0.94 ? "tablet" : "unknown";
+    insertAuthSession.run(`session:${i}`, deviceType, issuedAt, expiresAt);
+    totalAuthSessions += 1;
+    for (const tr of getTruths(issuedAt)) {
+      if (deviceType === "mobile") tr.mobileSessions += 1;
+      if (deviceType === "desktop") tr.desktopSessions += 1;
+    }
+  }
+  db.exec("COMMIT");
+
+  const insertScheduledTask = db.prepare(`
+    INSERT INTO scheduled_tasks (
+      task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json,
+      model_selection_json, runtime_mode, interaction_mode, created_by, creation_source,
+      created_at, updated_at, next_run_at, last_run_at, last_run_status, last_run_error, run_count
+    ) VALUES (?, ?, ?, 1, '{}', ?, NULL, '{}', '{}', 'auto', 'default', 'user', 'bench', ?, ?, NULL, ?, 'succeeded', NULL, ?)
+  `);
+  let totalScheduledTasks = 0;
+  db.exec("BEGIN");
+  for (let i = 0; i < targetScheduledTasks; i++) {
+    const thread = threads[Math.floor(rng() * targetThreads)]!;
+    const createdMs = pickYearTimestampMs();
+    const createdAt = new Date(createdMs).toISOString();
+    const lastRunMs = rng() < 0.78
+      ? Math.min(createdMs + Math.floor(rng() * 45 * 86_400_000), maxYear2026Ms)
+      : null;
+    const lastRunAt = lastRunMs === null ? null : new Date(lastRunMs).toISOString();
+    const runCount = 1 + Math.floor(rng() * 24);
+    insertScheduledTask.run(
+      `scheduled:${i}`,
+      `bench task ${i}`,
+      "benchmark prompt",
+      thread.projectId,
+      createdAt,
+      createdAt,
+      lastRunAt,
+      runCount,
+    );
+    totalScheduledTasks += 1;
+    for (const tr of getTruths(lastRunAt ?? createdAt)) tr.scheduledRuns += runCount;
+  }
+  db.exec("COMMIT");
+
   const insertDoneMs = performance.now();
   console.log(
     `[make-big-db] Bulk inserts complete in ${((insertDoneMs - startedAt) / 1000).toFixed(1)}s. Building ${indexStatements.length} indexes (variant=${args.indexVariant})...`,
@@ -1775,6 +1871,8 @@ function main(): void {
       subagents: totalSubagents,
       checkpoints: totalCheckpoints,
       pullRequestRows: totalPrRows,
+      authSessions: totalAuthSessions,
+      scheduledTasks: totalScheduledTasks,
     },
     dbstatSummary,
     groundTruthByYear: finalizedTruth,
