@@ -337,29 +337,98 @@ function scanOpsTurnItems(
   const columns = tableColumns(db, table);
   if (!hasColumns(columns, ["thread_id", "type"])) return;
   const scope = runThreadScope(runsTable, window);
-  const clauses = ["type IN ('command_execution', 'file_change', 'dynamic_tool', 'web_search')"];
+  const types = [
+    "command_execution",
+    "file_change",
+    "dynamic_tool",
+    "web_search",
+    "compaction",
+    "reasoning",
+    "run_interrupt_request",
+    "user_input_request",
+  ];
+  const clauses = [`type IN (${types.map((type) => `'${type}'`).join(", ")})`];
   if (scope.sql.length > 0) clauses.push(scope.sql);
+  const where = clauses.join(" AND ");
   // COUNT FILTER keeps this O(1) in memory: GROUP BY type would sort every matching index entry.
-  const sql = `
-    SELECT
+  const select = `
       COUNT(*) FILTER (WHERE type = 'command_execution') AS command_execution,
       COUNT(*) FILTER (WHERE type = 'file_change') AS file_change,
       COUNT(*) FILTER (WHERE type = 'dynamic_tool') AS dynamic_tool,
-      COUNT(*) FILTER (WHERE type = 'web_search') AS web_search
+      COUNT(*) FILTER (WHERE type = 'web_search') AS web_search,
+      COUNT(*) FILTER (WHERE type = 'compaction') AS compaction,
+      COUNT(*) FILTER (WHERE type = 'reasoning') AS reasoning,
+      COUNT(*) FILTER (WHERE type = 'run_interrupt_request') AS run_interrupt_request,
+      COUNT(*) FILTER (WHERE type = 'user_input_request') AS user_input_request`;
+  const shellFailedSelect = `,
+      COUNT(*) FILTER (WHERE type = 'command_execution' AND status = 'failed') AS shell_failed`;
+  const makeSql = (includeShellFailed: boolean) => `
+    SELECT${select}${includeShellFailed ? shellFailedSelect : ""}
     FROM ${quoteIdentifier(table)}
-    WHERE ${clauses.join(" AND ")}
+    WHERE ${where}
   `;
-  if (!queryPlanCoversTable(db, sql, scope.params, table)) {
+
+  let sql = makeSql(false);
+  let includeShellFailed = false;
+  if (columns.has("status")) {
+    const withShellFailed = makeSql(true);
+    if (queryPlanCoversTable(db, withShellFailed, scope.params, table)) {
+      sql = withShellFailed;
+      includeShellFailed = true;
+    }
+  }
+  // Older installs only have a (thread_id, type) covering index. That index cannot feed the
+  // status filter, but it still answers every other count, so degrade only shellFailed.
+  if (!includeShellFailed && !queryPlanCoversTable(db, sql, scope.params, table)) {
     raw.warnings.push(
       `Skipped agent turn-item counts because ${table} cannot be counted through a covering index.`,
     );
     return;
   }
+
   const row = db.prepare(sql).get(...scope.params);
   ops.shellCommands += Math.round(numberValue(row?.command_execution));
   ops.fileEdits += Math.round(numberValue(row?.file_change));
   ops.toolCalls += Math.round(numberValue(row?.dynamic_tool));
   ops.webSearches += Math.round(numberValue(row?.web_search));
+  ops.compactions += Math.round(numberValue(row?.compaction));
+  ops.reasoningBlocks += Math.round(numberValue(row?.reasoning));
+  ops.interrupts += Math.round(numberValue(row?.run_interrupt_request));
+  ops.humanQuestions += Math.round(numberValue(row?.user_input_request));
+  if (includeShellFailed) ops.shellFailed += Math.round(numberValue(row?.shell_failed));
+}
+
+function scanOpsAuthSessions(db: DatabaseSync, window: ScanWindow, ops: ReturnType<typeof emptyRawOps>): void {
+  const table = "auth_sessions";
+  const columns = tableColumns(db, table);
+  if (!hasColumns(columns, ["client_device_type", "issued_at"])) return;
+  const where = timeWhere("issued_at", window);
+  const row = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN client_device_type = 'mobile' THEN 1 ELSE 0 END), 0) AS mobile,
+         COALESCE(SUM(CASE WHEN client_device_type = 'desktop' THEN 1 ELSE 0 END), 0) AS desktop
+       FROM ${quoteIdentifier(table)}
+       WHERE ${where.sql}`,
+    )
+    .get(...where.params);
+  ops.mobileSessions += Math.round(numberValue(row?.mobile));
+  ops.desktopSessions += Math.round(numberValue(row?.desktop));
+}
+
+function scanOpsScheduledTasks(db: DatabaseSync, window: ScanWindow, ops: ReturnType<typeof emptyRawOps>): void {
+  const table = "scheduled_tasks";
+  const columns = tableColumns(db, table);
+  if (!hasColumns(columns, ["run_count", "last_run_at", "created_at"])) return;
+  const where = timeWhere("COALESCE(last_run_at, created_at)", window);
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(COALESCE(run_count, 0)), 0) AS scheduled_runs
+       FROM ${quoteIdentifier(table)}
+       WHERE ${where.sql}`,
+    )
+    .get(...where.params);
+  ops.scheduledRuns += Math.round(numberValue(row?.scheduled_runs));
 }
 
 /**
@@ -382,13 +451,16 @@ function scanOps(
     SELECT
       unixepoch(requested_at, 'subsec') AS requested_epoch,
       unixepoch(completed_at, 'subsec') AS completed_epoch,
-      thread_id
+      thread_id${runColumns.has("status") ? ",\n      status" : ""}
     FROM ${quoteIdentifier(runsTable)}
     WHERE ${where.sql}
   `;
 
   let runCount = 0;
   let runSeconds = 0;
+  let completedRuns = 0;
+  let failedRuns = 0;
+  let cancelledRuns = 0;
   let marathonThreadRuns = 0;
   const runsByThread = new Map<string, number>();
   const intervals: { startSeconds: number; durationSeconds: number }[] = [];
@@ -398,6 +470,10 @@ function scanOps(
     const duration = clampRunDurationSeconds(start, nullableNumber(row.completed_epoch));
     runCount += 1;
     runSeconds += duration;
+    const status = stringValue(row.status);
+    if (status === "completed") completedRuns += 1;
+    else if (status === "failed") failedRuns += 1;
+    else if (status === "cancelled" || status === "interrupted") cancelledRuns += 1;
     intervals.push({ startSeconds: start, durationSeconds: duration });
     const threadId = stringValue(row.thread_id);
     const threadRuns = (runsByThread.get(threadId) ?? 0) + 1;
@@ -409,11 +485,16 @@ function scanOps(
   const ops = emptyRawOps();
   ops.runCount = runCount;
   ops.runSeconds = runSeconds;
+  ops.completedRuns = completedRuns;
+  ops.failedRuns = failedRuns;
+  ops.cancelledRuns = cancelledRuns;
   ops.marathonThreadRuns = marathonThreadRuns;
   ops.peakParallelAgents = peakParallelAgents(intervals);
   scanOpsThreadStats(db, threadsTable, threadColumns, window, ops);
   scanOpsPlans(db, runsTable, window, ops);
   scanOpsTurnItems(db, raw, runsTable, window, ops);
+  scanOpsAuthSessions(db, window, ops);
+  scanOpsScheduledTasks(db, window, ops);
   raw.ops = ops;
 }
 

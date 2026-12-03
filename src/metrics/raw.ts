@@ -61,6 +61,17 @@ export interface RawOps {
   fileEdits: number;
   toolCalls: number;
   webSearches: number;
+  compactions: number;
+  reasoningBlocks: number;
+  interrupts: number;
+  humanQuestions: number;
+  shellFailed: number;
+  completedRuns: number;
+  failedRuns: number;
+  cancelledRuns: number;
+  mobileSessions: number;
+  desktopSessions: number;
+  scheduledRuns: number;
   plansProposed: number;
   worktrees: number;
   /** Threads in the worktree-share denominator: v2 threads created in the period on this machine. */
@@ -121,6 +132,17 @@ export function emptyRawOps(): RawOps {
     fileEdits: 0,
     toolCalls: 0,
     webSearches: 0,
+    compactions: 0,
+    reasoningBlocks: 0,
+    interrupts: 0,
+    humanQuestions: 0,
+    shellFailed: 0,
+    completedRuns: 0,
+    failedRuns: 0,
+    cancelledRuns: 0,
+    mobileSessions: 0,
+    desktopSessions: 0,
+    scheduledRuns: 0,
     plansProposed: 0,
     worktrees: 0,
     worktreeThreads: 0,
@@ -207,6 +229,17 @@ function mergeOps(a: RawOps | null, b: RawOps | null): RawOps | null {
   merged.fileEdits += b.fileEdits;
   merged.toolCalls += b.toolCalls;
   merged.webSearches += b.webSearches;
+  merged.compactions += b.compactions;
+  merged.reasoningBlocks += b.reasoningBlocks;
+  merged.interrupts += b.interrupts;
+  merged.humanQuestions += b.humanQuestions;
+  merged.shellFailed += b.shellFailed;
+  merged.completedRuns += b.completedRuns;
+  merged.failedRuns += b.failedRuns;
+  merged.cancelledRuns += b.cancelledRuns;
+  merged.mobileSessions += b.mobileSessions;
+  merged.desktopSessions += b.desktopSessions;
+  merged.scheduledRuns += b.scheduledRuns;
   merged.plansProposed += b.plansProposed;
   merged.worktrees += b.worktrees;
   merged.worktreeThreads += b.worktreeThreads;

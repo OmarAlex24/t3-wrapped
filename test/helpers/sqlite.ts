@@ -70,18 +70,19 @@ export function insertRun(
   runId: string,
   threadId: string,
   requestedAt: string,
-  options: { provider?: string; instance?: string; model?: string; ordinal?: number; completedAt?: string | null } = {},
+  options: { provider?: string; instance?: string; model?: string; ordinal?: number; completedAt?: string | null; status?: string } = {},
 ): void {
   const payload = JSON.stringify({ modelSelection: { model: options.model ?? "claude-opus-5-5" } });
   db.prepare(
     `INSERT INTO orchestration_v2_projection_runs
      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json, provider_instance_id)
-     VALUES (?, ?, ?, ?, 'completed', ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     runId,
     threadId,
     options.ordinal ?? 1,
     options.provider ?? "claudeAgent",
+    options.status ?? "completed",
     requestedAt,
     options.completedAt ?? null,
     payload,
@@ -95,12 +96,41 @@ export function insertTurnItem(
   threadId: string,
   type: string,
   updatedAt = "2026-01-01T00:00:00.000Z",
+  status = "completed",
 ): void {
   db.prepare(
     `INSERT INTO orchestration_v2_projection_turn_items
      (turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id, parent_item_id, ordinal, type, status, updated_at, payload_json, inline_work_output)
-     VALUES (?, ?, 'run', 'node', 'provider-thread', 'provider-turn', NULL, 1, ?, 'completed', ?, '{"secret":true}', 0)`,
-  ).run(turnItemId, threadId, type, updatedAt);
+     VALUES (?, ?, 'run', 'node', 'provider-thread', 'provider-turn', NULL, 1, ?, ?, ?, '{"secret":true}', 0)`,
+  ).run(turnItemId, threadId, type, status, updatedAt);
+}
+
+export function insertAuthSession(
+  db: DatabaseSync,
+  sessionId: string,
+  deviceType: string,
+  issuedAt: string,
+): void {
+  db.prepare(
+    `INSERT INTO auth_sessions
+     (session_id, subject, scopes, method, client_device_type, issued_at, expires_at)
+     VALUES (?, 'subject', '[]', 'password', ?, ?, '2027-01-01T00:00:00.000Z')`,
+  ).run(sessionId, deviceType, issuedAt);
+}
+
+export function insertScheduledTask(
+  db: DatabaseSync,
+  taskId: string,
+  runCount: number,
+  createdAt: string,
+  lastRunAt: string | null,
+): void {
+  db.prepare(
+    `INSERT INTO scheduled_tasks
+     (task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json, model_selection_json,
+      runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_at, last_run_status, run_count)
+     VALUES (?, 'secret task', 'secret prompt', 1, '{}', 'p1', '{}', '{}', 'auto', 'default', 'user', 'test', ?, ?, ?, 'succeeded', ?)`,
+  ).run(taskId, createdAt, createdAt, lastRunAt, runCount);
 }
 
 export function insertPlan(db: DatabaseSync, planId: string, threadId: string): void {
