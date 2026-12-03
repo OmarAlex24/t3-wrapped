@@ -203,6 +203,33 @@ Layout:
 
 Build the story template (`npm run build:story`, part of `npm run build`) before running tests that embed data into it.
 
+## Contributing
+
+Contributions are welcome. Here's how you can help:
+
+1. **Open an issue**
+
+   - Found a bug? Have a feature request? Open an issue describing what you'd like to change before you write the code.
+
+2. **Submit a pull request**
+
+   - Fork the repository
+   - Create a new branch for your change
+   - Make your changes
+   - Submit a PR with:
+     - A clear description of the changes
+     - A link to the related issue
+     - A screenshot of the rendered result (card, story or site) if it changes anything visible
+   - Wait for review
+
+Every pull request must also:
+
+- **Pass the checks.** Run `npm run build`, `npm run typecheck`, `npm test` and `npm run build:web` before you push; CI runs the same steps.
+- **Keep old share links working.** People post links made by older versions of the CLI, and the site must keep opening them. Never reorder, remove or change the meaning of a field in the share payload (`src/core/share.ts`). Put new data under a new top-level key, as `ru`, `mi`, `op` and `gi` were added, or append it to `op` or `op[12]`, the only lists that ignore positions they don't know; every other list rejects a payload whose length it doesn't expect, which breaks the deployed site. Add tests that decode a payload written without the new data and one carrying data this version doesn't know.
+- **Keep the privacy promises.** Aggregates only, no network requests from the CLI beyond the opt-in avatar download, and no backend, analytics or trackers on the site (see [Privacy](#privacy)). A change that reads more of someone's data must say exactly what and why in the PR.
+
+Merges to `main` deploy the site straight away (see [Deploying to Cloudflare Pages](#deploying-to-cloudflare-pages)) and are what `npx github:OmarAlex24/t3-wrapped` runs, so `main` must always be releasable.
+
 ## Credits and license
 
 MIT licensed; see [LICENSE](LICENSE).
