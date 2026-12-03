@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# Deploys on main run one at a time and in order, so an older commit never overwrites a newer site.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -21,3 +26,12 @@ jobs:
       - run: npm test
       - run: npm run build:web
       - run: node dist/cli.js --demo --out out
+      # `npx github:OmarAlex24/t3-wrapped` runs main, so the site ships with every merge to main
+      # and always decodes the links the current CLI makes.
+      - name: Deploy site to Cloudflare Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy web/dist --project-name t3-wrapped --branch main --commit-hash ${{ github.sha }}

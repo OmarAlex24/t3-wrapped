@@ -147,26 +147,24 @@ npm run build:web    # static build in web/dist
 
 ### Deploying to Cloudflare Pages
 
-1. In the Cloudflare dashboard go to **Workers & Pages → Create → Pages → Connect to Git** and pick this repository.
-2. Use these build settings:
+The site deploys itself: every push to `main` runs CI, and once the checks pass the last step uploads `web/dist` to the `t3-wrapped` Pages project as the production deployment. The CLI people run with `npx github:OmarAlex24/t3-wrapped` is also built from `main`, so the site always decodes the share links the current CLI makes.
 
-   | Setting | Value |
-   | --- | --- |
-   | Framework preset | None |
-   | Build command | `npm run build:web` |
-   | Build output directory | `web/dist` |
-   | Root directory | `/` (the repository root) |
-   | Environment variable | `NODE_VERSION` = `22` |
+The deploy step needs two repository secrets (**Settings → Secrets and variables → Actions**):
 
-3. After the first deploy, open the project's **Custom domains** tab and add `t3-wrapped.com` (and `www.t3-wrapped.com` if you want it). Cloudflare creates the DNS records when the domain's zone is on the same account.
+| Secret | Value |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | An API token with the **Account → Cloudflare Pages → Edit** permission |
+| `CLOUDFLARE_ACCOUNT_ID` | The account ID shown in the Cloudflare dashboard |
+
+The first time, create the Pages project with **Workers & Pages → Create → Pages → Upload assets**, name it `t3-wrapped`, then open its **Custom domains** tab and add `t3-wrapped.com` (and `www.t3-wrapped.com` if you want it). Cloudflare creates the DNS records when the domain's zone is on the same account.
 
 Security headers, including the Content Security Policy, ship in `web/public/_headers`. No `_redirects` file is needed: the site is a single page and share links live entirely in the URL fragment.
 
-To deploy without connecting Git:
+To deploy by hand (pass `--branch main`, or Cloudflare publishes a preview instead of production):
 
 ```sh
 npm run build:web
-npx wrangler pages deploy web/dist --project-name t3-wrapped
+npx wrangler pages deploy web/dist --project-name t3-wrapped --branch main
 ```
 
 ### Redirecting `t3-wrapped.dev` and `t3-wrapped.app`
