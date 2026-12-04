@@ -358,6 +358,11 @@ CREATE INDEX orchestration_v2_projection_threads_active_shell_idx
 
 CREATE INDEX orchestration_v2_projection_threads_project_updated_idx ON orchestration_v2_projection_threads(project_id, updated_at);
 
+CREATE INDEX orchestration_v2_projection_threads_pull_requests_idx
+    ON orchestration_v2_projection_threads(updated_at, thread_id, archived_at)
+    WHERE deleted_at IS NULL
+      AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL;
+
 CREATE INDEX orchestration_v2_projection_threads_root_thread_idx
     ON orchestration_v2_projection_threads(
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.rootThreadId') END

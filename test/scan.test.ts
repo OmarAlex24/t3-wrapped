@@ -20,6 +20,7 @@ import {
   insertRun,
   insertThread,
   tempDir,
+  v2PullRequest,
   writeRates,
   writeUsageCache,
 } from "./helpers/sqlite";
@@ -381,7 +382,7 @@ describe("SQLite scanning", () => {
     const partial = new DatabaseSync(join(partialDir, "statev2.sqlite"));
     partial.exec("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT, created_at TEXT)");
     partial.close();
-    await expect(scanFixture(partialDir)).resolves.toMatchObject({ stateDb: "v2" });
+    await expect(scanFixture(partialDir)).resolves.toMatchObject({ stateDb: "v2", counters: { pullRequests: 0 } });
   });
 
   it("prefers turnTokenUsage (with otherUsage) over tokenUsage snapshot, falling back per turn and never pricing", async () => {
@@ -478,6 +479,129 @@ describe("SQLite scanning", () => {
     expect(json).not.toContain("http");
   });
 
+  it("counts distinct v2 payload pull requests in the window, deduplicated across threads and the legacy table", async () => {
+    const dir = tempDir();
+    const db = await createV2Database(dir);
+    insertProject(db, "p1", "atlas");
+    insertThread(db, "t1", "p1", "2026-01-01T00:00:00.000Z", {
+      payloadJson: JSON.stringify({
+        worktreePath: "/private/wt",
+        pullRequests: [
+          v2PullRequest(1, "2026-02-01T00:00:00.000Z"),
+          v2PullRequest(2, "2026-02-02T00:00:00.000Z"),
+          v2PullRequest(1, "2026-02-03T00:00:00.000Z", "secret/other-repo"),
+          v2PullRequest(1, "2026-02-03T00:00:00.000Z", "secret/repo", "ghe.example.invalid"),
+          v2PullRequest(3, "2025-12-31T23:59:59.999Z"),
+          v2PullRequest(4, "2027-01-01T00:00:00.000Z"),
+        ],
+      }),
+    });
+    // Same PR linked from a second thread and still present as a migrated legacy row.
+    insertThread(db, "t2", "p1", "2026-01-02T00:00:00.000Z", {
+      payloadJson: JSON.stringify({ pullRequests: [v2PullRequest(2, "2026-03-01T00:00:00.000Z")] }),
+    });
+    insertPullRequest(db, "t1", 1, "2026-02-01T00:00:00.000Z");
+    insertPullRequest(db, "t2", 2, "2026-03-01T00:00:00.000Z");
+    // Only in the legacy table.
+    insertPullRequest(db, "t-old", 5, "2026-01-15T00:00:00.000Z");
+    // A thread without pull requests and one with an empty array.
+    insertThread(db, "t3", "p1", "2026-01-03T00:00:00.000Z");
+    insertThread(db, "t4", "p1", "2026-01-04T00:00:00.000Z", { payloadJson: '{"pullRequests":[]}' });
+
+    const indexed = db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads INDEXED BY orchestration_v2_projection_threads_pull_requests_idx WHERE deleted_at IS NULL AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL",
+      )
+      .get() as { count: number };
+    expect(indexed.count).toBe(2);
+    db.close();
+
+    // repo#1, repo#2, other-repo#1, ghe repo#1, legacy repo#5. Out-of-window #3 and #4 excluded.
+    expect((await scanFixture(dir)).counters.pullRequests).toBe(5);
+    expect((await scanFixture(dir, 2025)).counters.pullRequests).toBe(1);
+    expect((await scanFixture(dir, 2027)).counters.pullRequests).toBe(1);
+  });
+
+  it("ignores malformed payloads and incomplete pull request entries, with or without the legacy table", async () => {
+    const payloads = [
+      "not json",
+      '{"pullRequests": [',
+      '{"title": "mentions \\"pullRequests\\" only in text"}',
+      '{"pullRequests": null}',
+      '{"pullRequests": {"host": "github.com", "repository": "secret/repo", "number": 9, "linkedAt": "2026-02-01T00:00:00.000Z"}}',
+      '{"pullRequests": "secret/repo#9"}',
+      JSON.stringify({
+        pullRequests: [
+          null,
+          42,
+          "secret/repo#9",
+          [],
+          {},
+          { ...v2PullRequest(10, "2026-02-01T00:00:00.000Z"), host: null },
+          { ...v2PullRequest(11, "2026-02-01T00:00:00.000Z"), host: "" },
+          { ...v2PullRequest(12, "2026-02-01T00:00:00.000Z"), repository: null },
+          { ...v2PullRequest(13, "2026-02-01T00:00:00.000Z"), repository: "" },
+          { ...v2PullRequest(14, "2026-02-01T00:00:00.000Z"), number: null },
+          { ...v2PullRequest(15, "2026-02-01T00:00:00.000Z"), number: "15" },
+          { ...v2PullRequest(16, "2026-02-01T00:00:00.000Z"), number: 16.5 },
+          { ...v2PullRequest(17, "2026-02-01T00:00:00.000Z"), linkedAt: null },
+          { ...v2PullRequest(18, "2026-02-01T00:00:00.000Z"), linkedAt: "" },
+          { ...v2PullRequest(19, "2026-02-01T00:00:00.000Z"), linkedAt: "2026-13-45 nonsense" },
+          { ...v2PullRequest(20, "2026-02-01T00:00:00.000Z"), linkedAt: 1767225600000 },
+          { host: "github.com", repository: "secret/repo", number: 21 },
+          v2PullRequest(22, "2026-02-01T00:00:00.000Z"),
+        ],
+      }),
+    ];
+
+    const dir = tempDir();
+    const db = await createV2Database(dir);
+    insertProject(db, "p1", "atlas");
+    payloads.forEach((payloadJson, index) => insertThread(db, `t${index}`, "p1", "2026-01-01T00:00:00.000Z", { payloadJson }));
+    db.close();
+    const raw = await scanFixture(dir);
+    expect(raw.warnings).toEqual([]);
+    expect(raw.counters.pullRequests).toBe(1);
+
+    // A v2 database whose schema never had projection_thread_pull_requests.
+    const bareDir = tempDir();
+    const { DatabaseSync } = await import("node:sqlite");
+    const bare = new DatabaseSync(join(bareDir, "statev2.sqlite"));
+    bare.exec("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT, created_at TEXT, payload_json TEXT)");
+    const insert = bare.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'p1', '2026-01-01T00:00:00.000Z', ?)");
+    payloads.forEach((payloadJson, index) => insert.run(`t${index}`, payloadJson));
+    insert.run("t-null", null);
+    insert.run("t-dup", JSON.stringify({ pullRequests: [v2PullRequest(22, "2026-03-01T00:00:00.000Z"), v2PullRequest(23, "2026-03-01T00:00:00.000Z")] }));
+    bare.close();
+    const bareRaw = await scanFixture(bareDir);
+    expect(bareRaw.warnings).toEqual([]);
+    expect(bareRaw.counters.pullRequests).toBe(2);
+  });
+
+  it("never exports pull request hosts, repositories, URLs or titles from v2 payloads", async () => {
+    const dir = tempDir();
+    const db = await createV2Database(dir);
+    insertProject(db, "p1", "atlas");
+    insertThread(db, "t1", "p1", "2026-01-01T00:00:00.000Z", {
+      payloadJson: JSON.stringify({
+        pullRequests: [v2PullRequest(77, "2026-04-01T00:00:00.000Z", "secret-org/secret-repo", "secret-host.invalid")],
+      }),
+    });
+    insertRun(db, "r1", "t1", "2026-04-01T00:00:00.000Z");
+    insertPullRequest(db, "t1", 78, "2026-04-02T00:00:00.000Z", "secret-org/legacy-repo");
+    db.close();
+
+    const raw = await scanFixture(dir);
+    expect(raw.counters.pullRequests).toBe(2);
+    const data = buildWrapped(raw, { year: 2026, allTime: false, timezone: "UTC", nowMs: Date.UTC(2026, 11, 31), handle: "tester" });
+    expect(data.activity.pullRequests).toBe(2);
+    for (const json of [JSON.stringify(raw), JSON.stringify(data)]) {
+      expect(json).not.toContain("secret");
+      expect(json).not.toContain("github.com");
+      expect(json).not.toContain("http");
+    }
+  });
+
   it("scans a legacy database with user turns as the activity unit", async () => {
     const dir = tempDir();
     const db = await createLegacyDatabase(dir);
@@ -485,10 +609,15 @@ describe("SQLite scanning", () => {
     insertLegacyThread(db, "t1", "p1", "2026-01-01T00:00:00.000Z");
     insertLegacyMessage(db, "m1", "t1", "user", "2026-01-01T12:00:00.000Z");
     insertLegacyMessage(db, "m2", "t1", "assistant", "2026-01-01T12:01:00.000Z");
+    insertPullRequest(db, "t1", 7, "2026-01-01T12:02:00.000Z");
+    insertPullRequest(db, "t2", 7, "2026-01-02T12:02:00.000Z");
+    insertPullRequest(db, "t2", 8, "2026-01-02T12:03:00.000Z");
+    insertPullRequest(db, "t2", 9, "2025-12-31T12:00:00.000Z");
     db.close();
 
     const raw = await scanFixture(dir);
     expect(raw.stateDb).toBe("legacy");
+    expect(raw.counters.pullRequests).toBe(2);
     expect(raw.counters.userMessages).toBe(1);
     expect(raw.counters.assistantMessages).toBe(1);
     expect(raw.activitySlots).toEqual({});

@@ -47,7 +47,7 @@ export function insertThread(
   threadId: string,
   projectId: string,
   createdAt: string,
-  options: { runtimeMode?: string; worktreePath?: string } = {},
+  options: { runtimeMode?: string; worktreePath?: string; payloadJson?: string } = {},
 ): void {
   const payload = options.worktreePath === undefined ? {} : { worktreePath: options.worktreePath };
   db.prepare(
@@ -61,8 +61,27 @@ export function insertThread(
     options.runtimeMode ?? "full-access",
     createdAt,
     createdAt,
-    JSON.stringify(payload),
+    options.payloadJson ?? JSON.stringify(payload),
   );
+}
+
+/** One element of a v2 thread's `$.pullRequests` payload array, as T3 Code writes it. */
+export function v2PullRequest(
+  number: number,
+  linkedAt: string,
+  repository = "secret/repo",
+  host = "github.com",
+): Record<string, unknown> {
+  return {
+    host,
+    repository,
+    number,
+    url: `https://${host}/${repository}/pull/${number}`,
+    source: "created",
+    linkedAt,
+    snapshot: { title: `secret PR title ${number}`, state: "open" },
+    stack: null,
+  };
 }
 
 export function insertRun(

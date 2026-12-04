@@ -209,21 +209,62 @@ function countByTimestamp(
   return Math.round(numberValue(row?.count));
 }
 
-function countDistinctPullRequests(db: DatabaseSync, window: ScanWindow): number {
-  const table = "projection_thread_pull_requests";
-  const columns = tableColumns(db, table);
-  if (!hasColumns(columns, ["thread_id", "host", "repository", "number", "linked_at"])) return 0;
-  const where = timeWhere("linked_at", window);
+/**
+ * Distinct linked pull requests by (host, repository, number). T3 Code v2 stores them in the thread
+ * payload (`$.pullRequests`) instead of the legacy table, which may still hold migrated rows, so v2
+ * scans union both. Only the count leaves SQLite.
+ */
+function countDistinctPullRequests(db: DatabaseSync, window: ScanWindow, includeV2Threads: boolean): number {
+  const sources: string[] = [];
+  const params: string[] = [];
+
+  const legacyColumns = tableColumns(db, "projection_thread_pull_requests");
+  if (hasColumns(legacyColumns, ["thread_id", "host", "repository", "number", "linked_at"])) {
+    const where = timeWhere("linked_at", window);
+    sources.push(`
+      SELECT host, repository, number
+      FROM projection_thread_pull_requests
+      WHERE ${where.sql}
+    `);
+    params.push(...where.params);
+  }
+
+  if (includeV2Threads) {
+    const where = timeWhere("json_extract(j.value, '$.linkedAt')", window);
+    // The CASE keeps json_each from ever seeing malformed JSON, whatever order the planner picks.
+    sources.push(`
+      SELECT
+        json_extract(j.value, '$.host') AS host,
+        json_extract(j.value, '$.repository') AS repository,
+        json_extract(j.value, '$.number') AS number
+      FROM orchestration_v2_projection_threads AS t,
+        json_each(
+          CASE WHEN json_valid(t.payload_json) AND json_type(t.payload_json, '$.pullRequests') = 'array'
+            THEN t.payload_json END,
+          '$.pullRequests'
+        ) AS j
+      WHERE instr(t.payload_json, '"pullRequests"') > 0
+        AND json_valid(t.payload_json)
+        AND json_type(t.payload_json, '$.pullRequests') = 'array'
+        AND j.type = 'object'
+        AND json_type(j.value, '$.host') = 'text' AND json_extract(j.value, '$.host') <> ''
+        AND json_type(j.value, '$.repository') = 'text' AND json_extract(j.value, '$.repository') <> ''
+        AND json_type(j.value, '$.number') = 'integer'
+        AND ${where.sql}
+    `);
+    params.push(...where.params);
+  }
+
+  if (sources.length === 0) return 0;
   const row = db
     .prepare(
       `SELECT COUNT(*) AS count FROM (
          SELECT 1
-         FROM projection_thread_pull_requests
-         WHERE ${where.sql}
+         FROM (${sources.join(" UNION ALL ")})
          GROUP BY host, repository, number
        )`,
     )
-    .get(...where.params);
+    .get(...params);
   return Math.round(numberValue(row?.count));
 }
 
@@ -761,7 +802,7 @@ function scanV2(
   if (hasColumns(checkpointColumns, ["captured_at"])) {
     raw.counters.checkpoints += countByTimestamp(db, checkpointsTable, "captured_at", window);
   }
-  raw.counters.pullRequests += countDistinctPullRequests(db, window);
+  raw.counters.pullRequests += countDistinctPullRequests(db, window, threadColumns.has("payload_json"));
 
   if (options.includeProviderTurnTokens !== false) {
     scanProviderTurnTokens(db, raw, window);
@@ -821,7 +862,7 @@ function scanLegacy(db: DatabaseSync, raw: RawAggregates, window: ScanWindow): v
       if (row.role === "assistant") raw.counters.assistantMessages += count;
     }
   }
-  raw.counters.pullRequests += countDistinctPullRequests(db, window);
+  raw.counters.pullRequests += countDistinctPullRequests(db, window, false);
   fillProjectTitles(db, raw);
   raw.stateDb = "legacy";
 }
